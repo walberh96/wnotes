@@ -44,6 +44,7 @@ async function walk(engine, launcher) {
     steps.push(name);
   };
   const see = (text) => page.getByText(text, { exact: false }).first().waitFor({ state: "visible", timeout: 8000 });
+  const password = page.locator('input[type="password"]');
   const dock = (name) => page.getByRole("navigation").getByRole("button", { name, exact: true }).click();
 
   try {
@@ -51,12 +52,13 @@ async function walk(engine, launcher) {
     await step("the vaults are listed", () => see("Open a vault"));
     await step("a wrong password is refused", async () => {
       await page.getByText("Studio", { exact: true }).first().click();
-      await page.keyboard.type("not the password");
+      await password.fill("not the password");
       await page.keyboard.press("Enter");
       await see("Incorrect password");
     });
     await step("the right password opens the vault", async () => {
-      await page.keyboard.type(PASSWORD);
+      // the field is closed while it shakes: wait for it rather than type into nothing
+      await password.fill(PASSWORD);
       await page.keyboard.press("Enter");
       await see("Atlas 2.0 release plan");
     });
