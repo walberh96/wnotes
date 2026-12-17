@@ -5,6 +5,7 @@
  *   shots.html?out=<folder>&steps=<step>|<step>|…
  *
  *   seed                 make the sample vaults in this debug build's folder, once
+ *   fill                 with a vault open: a few dozen linked notes, day notes and due tasks, once
  *   click:<text>         click the element showing exactly that text (or `css=<selector>`)
  *   type:<text>          type into the focused field
  *   key:<Mod+k|Enter|…>  press a key on the focused element
@@ -15,6 +16,8 @@
  */
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { SAMPLE_PASSWORD, sampleStudio } from "../core/memory";
+import { dayOf } from "../core/select";
+import { seed as seedLinkedNotes } from "../features/map/sample";
 import { useStore } from "../core/store";
 import { tauri as core } from "../core/tauri";
 
@@ -48,6 +51,35 @@ async function seed() {
   await core.closeVault();
   await core.setSettings({ lastVault: null });
   await useStore.getState().refreshVaults();
+}
+
+/** What makes the tasks, the calendar and the map worth looking at. Runs once per vault. */
+async function fill() {
+  const store = useStore.getState();
+  if (Object.keys(store.notes).length > 30) return;
+  seedLinkedNotes("studio");
+  const day = (offset: number) => dayOf(Date.now() + offset * 86_400_000);
+  const daily = (offset: number, lines: string[]) =>
+    useStore.getState().createNote({
+      title: new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(
+        new Date(`${day(offset)}T12:00:00`),
+      ),
+      daily: day(offset),
+      body: lines.join("\n"),
+      updated: Date.now() + offset * 86_400_000,
+      created: Date.now() + offset * 86_400_000,
+    });
+  daily(-1, ["Dry run prep went well. Priya found the stale flag in staging before anyone else did.", "", `- [ ] Send the dry run agenda @due(${day(0)} 16:30)`, `- [x] Book the big room @due(${day(-1)})`]);
+  daily(-2, ["Long walk at lunch. The rollback runbook finally reads like something a tired person could follow."]);
+  daily(-3, ["Pairing with Marco on the announcement.", "", `- [/] Reply to the support team's questions @due(${day(1)})`, `- [x] Review Marco's first draft @due(${day(-3)} 15:00)`]);
+  daily(-4, ["Quiet day. Cleared the inbox and wrote down what the error budget really is."]);
+  daily(-6, ["Kickoff for the staged rollout: three steps, nothing on a Friday.", "", `- [ ] Widen the flag to 50% @due(${day(4)})`]);
+  daily(-8, ["Half a day lost to the staging database. Wrote it up so it does not happen twice."]);
+  daily(-9, ["Reading day: two chapters of the Rust book, notes in the reading list.", "", `- [ ] Return the library books @due(${day(6)})`]);
+  daily(-12, ["Planning the month with Ana."]);
+  useStore.getState().createNote({ title: "Daily note", template: true, body: "## {{weekday}}\n\n- [ ] \n\n## Notes\n" });
+  useStore.getState().showBoard();
+  await useStore.getState().flush();
 }
 
 function find(target: string): HTMLElement {
@@ -100,6 +132,7 @@ async function run() {
     const arg = rest.join(":");
     try {
       if (name === "seed") await seed();
+      else if (name === "fill") await fill();
       else if (name === "click") find(arg).click();
       else if (name === "type") type(arg);
       else if (name === "key") press(arg);
