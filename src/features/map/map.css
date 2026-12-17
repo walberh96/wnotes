@@ -1,0 +1,285 @@
+/* The map of notes: a canvas, a bar over it, and what floats beside a note. */
+.map {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--board);
+  /* the bar packs itself by the screen's own width, not the window's */
+  container: map / inline-size;
+}
+.map-stage {
+  position: absolute;
+  inset: 0;
+}
+.map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* the map takes a finger's drag and pinch for itself */
+  touch-action: none;
+  cursor: grab;
+}
+/* inside its edge: the screen clips what is outside */
+.map-canvas:focus-visible {
+  outline-offset: -4px;
+  border-radius: var(--r-md);
+}
+/* a note with no hue: a neutral, not the vault's color */
+.map-plain {
+  --hue: var(--tx-3);
+}
+.map-n {
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── the bar ───────────────────────────────────────────────────────────────── */
+.map-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 22px;
+  /* the graph passes under it and fades */
+  background: linear-gradient(to bottom, var(--board) 72%, transparent);
+  /* the ground between its controls is still the map's */
+  pointer-events: none;
+}
+.map-bar > * {
+  pointer-events: auto;
+  flex: none;
+}
+.map-find {
+  width: 208px;
+}
+.map-find .field-box {
+  height: var(--control-h);
+  background: var(--card);
+}
+.map-hits {
+  font: 500 var(--fs-xs) / 1 var(--f-ui);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+}
+.map-bar > .map-legend-in {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.map-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* room for the focus ring, which a scrolling box would cut */
+  padding: 5px 28px 5px 4px;
+  -webkit-mask-image: linear-gradient(to right, var(--ground) calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, var(--ground) calc(100% - 28px), transparent);
+}
+.map-legend::-webkit-scrollbar {
+  display: none;
+}
+.map-legend .map-plain {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+.map-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.map-tools .toggle {
+  margin-right: var(--s-2);
+}
+.map-tools .toggle-label {
+  font-size: 12.5px;
+  color: var(--tx-2);
+}
+
+/* a narrow screen (the navigator is open, the window is small): the buttons keep their icons only */
+@container map (max-width: 1040px) {
+  .map-word {
+    display: none;
+  }
+  .map-tools .btn svg:first-child {
+    margin-left: 0;
+  }
+}
+
+.map-counts {
+  position: absolute;
+  left: 22px;
+  bottom: 16px;
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* ── beside a lit note ─────────────────────────────────────────────────────── */
+.map-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  gap: 5px;
+  min-width: 148px;
+  max-width: 264px;
+  padding: 10px 12px 11px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--shadow-menu);
+  pointer-events: none;
+}
+.map-card-title {
+  font: 600 var(--fs-lg) / 1.25 var(--f-display);
+  color: var(--tx);
+}
+.map-card-where {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font: 500 var(--fs-sm) / 1.3 var(--f-ui);
+  color: var(--tx-2);
+}
+.map-card-links {
+  font: 400 var(--fs-sm) / 1.3 var(--f-ui);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+}
+.map-card-links b {
+  font-weight: 600;
+  color: var(--tx);
+}
+
+/* ── the map as a list ─────────────────────────────────────────────────────── */
+.map-list {
+  width: 300px;
+  padding: 5px;
+}
+.map-list ul {
+  display: grid;
+  max-height: min(380px, 55vh);
+  overflow: auto;
+}
+.map-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: var(--row-h);
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--tx);
+  font: 500 var(--fs-md) / 1.3 var(--f-ui);
+}
+.map-row .clip {
+  flex: 1;
+}
+.map-row:hover,
+.map-row:focus-visible {
+  background: var(--raised);
+  outline: none;
+}
+.map-row:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+}
+.map-list-none,
+.map-list-hint {
+  padding: 9px 10px 6px;
+  font: 400 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+}
+.map-list-hint {
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+/* ── nothing to draw ───────────────────────────────────────────────────────── */
+/* on the middle of the ring of notes, wherever the camera has it */
+.map-middle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.map-none {
+  width: max-content;
+  max-width: 300px;
+  text-align: center;
+  display: grid;
+  gap: 6px;
+}
+.map-none h2,
+.map-empty h2 {
+  font: 700 var(--fs-2xl) / 1.2 var(--f-display);
+  color: var(--tx);
+}
+.map-none p,
+.map-empty p {
+  font: 400 var(--fs-lg) / 1.5 var(--f-ui);
+  color: var(--tx-2);
+}
+.map-none code {
+  font: 500 var(--fs-md) / 1 var(--f-mono);
+  color: var(--tx);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+}
+.map-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-5);
+  text-align: center;
+}
+.map-empty p {
+  max-width: 360px;
+}
+.map-empty-icon {
+  width: 64px;
+  height: 64px;
+  margin-bottom: var(--s-3);
+  border-radius: var(--r-xl);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  display: grid;
+  place-items: center;
+  color: var(--vault);
+  --icon: 28px;
+}
+
+/* ── the small map beside a note ───────────────────────────────────────────── */
+.map-local {
+  position: relative;
+  width: 100%;
+  max-width: 260px;
+  height: 220px;
+  border-radius: var(--r-md);
+  background: var(--board);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  overflow: hidden;
+}
+.map-local .map-canvas {
+  cursor: default;
+}
+.map-local-none {
+  position: absolute;
+  inset: auto 0 14px;
+  text-align: center;
+  font: 400 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+  pointer-events: none;
+}
