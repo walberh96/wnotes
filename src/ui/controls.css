@@ -1,0 +1,478 @@
+/* The small controls everything else is built from. */
+
+/* ── keyboard hint ─────────────────────────────────────────────────────────── */
+.kbd {
+  font: 500 10.5px / 1 var(--f-mono);
+  color: var(--tx-2);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 5px;
+  padding: 3px 5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+/* ── button ────────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 11px;
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+  white-space: nowrap;
+  flex: none;
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    box-shadow var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+  --icon: 16px;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: var(--fs-sm);
+  --icon: 15px;
+}
+.btn svg:first-child {
+  margin-left: -3px;
+}
+.btn-ghost {
+  color: var(--tx-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.btn-ghost:hover:not(:disabled) {
+  color: var(--tx);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.btn-quiet {
+  color: var(--tx-2);
+}
+.btn-quiet:hover:not(:disabled) {
+  color: var(--tx);
+  background: var(--raised);
+}
+.btn-primary {
+  background: var(--vault);
+  color: var(--tx-on-hue);
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vault) 88%, var(--tx));
+}
+.btn-primary .kbd {
+  background: color-mix(in srgb, var(--tx-on-hue) 14%, transparent);
+  box-shadow: none;
+  color: var(--tx-on-hue);
+}
+.btn-danger {
+  color: var(--bad);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 45%, transparent);
+}
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+}
+/* a link inside a sentence */
+.linkbtn {
+  color: var(--tx-2);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  border-radius: var(--r-xs);
+}
+.linkbtn:hover {
+  color: var(--tx);
+  text-decoration-color: var(--tx-3);
+}
+
+/* ── icon button ───────────────────────────────────────────────────────────── */
+.ib {
+  width: var(--control-h);
+  height: var(--control-h);
+  border-radius: var(--r-md);
+  display: grid;
+  place-items: center;
+  color: var(--tx-2);
+  flex: none;
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+}
+.ib-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  --icon: 15px;
+}
+.ib:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--tx);
+}
+.ib:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.ib.on {
+  color: var(--tx);
+  background: var(--raised);
+}
+.ib:disabled {
+  opacity: 0.4;
+}
+
+/* ── text field ────────────────────────────────────────────────────────────── */
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.field-label {
+  font: 500 var(--fs-sm) / 1.2 var(--f-ui);
+  color: var(--tx-2);
+}
+.field-box {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 40px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx-3);
+  transition: box-shadow var(--t-fade) var(--ease);
+  --icon: 16px;
+}
+.field-box:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.field-box:focus-within {
+  box-shadow:
+    inset 0 0 0 1.5px var(--vault),
+    0 0 0 4px var(--vault-soft);
+}
+.field-box.bad {
+  box-shadow: inset 0 0 0 1.5px var(--bad);
+}
+.field-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: var(--tx);
+  font: 400 var(--fs-md) / 1 var(--f-ui);
+}
+.field-box input:focus-visible {
+  outline: none;
+}
+.field-box input::placeholder {
+  color: var(--tx-3);
+}
+.field-note {
+  font: 400 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+}
+.field-note.bad {
+  color: var(--bad);
+}
+
+/* ── toggle ────────────────────────────────────────────────────────────────── */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--row-h);
+  border-radius: var(--r-sm);
+  color: var(--tx);
+}
+.toggle-track {
+  width: 34px;
+  height: 20px;
+  border-radius: var(--r-full);
+  background: var(--line-strong);
+  padding: 2px;
+  flex: none;
+  transition: background var(--t-fade) var(--ease);
+}
+.toggle-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--tx);
+  transition: transform var(--t-snap) var(--spring-snap);
+}
+.toggle[aria-checked="true"] .toggle-track {
+  background: var(--vault);
+}
+.toggle[aria-checked="true"] .toggle-thumb {
+  transform: translateX(14px);
+  background: var(--tx-on-hue);
+}
+.toggle-label {
+  font: 500 var(--fs-md) / 1.3 var(--f-ui);
+  text-align: left;
+}
+
+/* ── chip ──────────────────────────────────────────────────────────────────── */
+.chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--r-full);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx-2);
+  font: 500 12.5px / 1 var(--f-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  flex: none;
+  max-width: 220px;
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    box-shadow var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+}
+.chip .dot {
+  width: 7px;
+  height: 7px;
+}
+.chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-count {
+  color: var(--tx-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.chip:hover {
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.chip:active {
+  transform: scale(0.96);
+}
+.chip.on {
+  background: var(--tx);
+  color: var(--tx-on-light);
+  box-shadow: none;
+}
+.chip.on .chip-count {
+  color: color-mix(in srgb, var(--tx-on-light) 62%, var(--tx));
+}
+
+/* a tag, as a note carries it */
+.tag {
+  font: 500 var(--fs-xs) / 1 var(--f-ui);
+  color: var(--tx-2);
+  background: var(--raised);
+  border-radius: var(--r-sm);
+  padding: 4px 7px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.tag:hover {
+  color: var(--tx);
+  background: var(--line);
+}
+
+/* ── progress ring ─────────────────────────────────────────────────────────── */
+.ring {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-2);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  white-space: nowrap;
+}
+.ring svg {
+  width: var(--ring, 20px);
+  height: var(--ring, 20px);
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 3;
+}
+.ring-track {
+  stroke: var(--line);
+}
+.ring-arc {
+  stroke: var(--hue);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  transition: stroke-dashoffset var(--t-spring) var(--spring);
+}
+.ring b {
+  font-weight: 600;
+}
+.ring-done {
+  color: var(--tx);
+}
+
+/* ── the eight hues ────────────────────────────────────────────────────────── */
+.hues {
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.hue {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--hue);
+  color: var(--tx-on-hue);
+  display: grid;
+  place-items: center;
+  --icon: 15px;
+  transition:
+    transform var(--t-snap) var(--spring-snap),
+    box-shadow var(--t-fade) var(--ease);
+}
+.hue:hover {
+  transform: scale(1.12);
+}
+.hue[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2.5px var(--card),
+    0 0 0 4px var(--hue);
+}
+.hue svg {
+  stroke-width: 2.6px;
+}
+
+/* ── the orb: a vault ──────────────────────────────────────────────────────── */
+.orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--orb, 124px);
+  height: var(--orb, 124px);
+  border-radius: 50%;
+  flex: none;
+  background: radial-gradient(
+    circle at 34% 27%,
+    color-mix(in srgb, var(--hue) 42%, var(--tx)) 0,
+    var(--hue) 40%,
+    color-mix(in srgb, var(--hue) 58%, var(--ground)) 100%
+  );
+  box-shadow:
+    var(--shadow-orb),
+    0 20px 54px color-mix(in srgb, var(--hue) 26%, transparent);
+}
+.orb-icon {
+  --icon: calc(var(--orb, 124px) * 0.36);
+  color: var(--tx-on-hue);
+  opacity: 0.72;
+}
+.orb-lock {
+  position: absolute;
+  right: 3%;
+  bottom: 3%;
+  width: 26%;
+  height: 26%;
+  min-width: 13px;
+  min-height: 13px;
+  border-radius: 50%;
+  background: var(--win);
+  display: grid;
+  place-items: center;
+  color: var(--tx);
+}
+.orb-lock svg {
+  width: 50%;
+  height: 50%;
+  stroke-width: 2.2px;
+}
+
+/* a task's box, as a card and a row draw it (the editor draws its own) */
+.box {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 4.5px;
+  box-shadow: inset 0 0 0 1.5px var(--tx-3);
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--tx-on-hue);
+}
+.box svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3.4px;
+  opacity: 0;
+}
+.box[data-state="done"] {
+  background: var(--hue);
+  box-shadow: none;
+}
+.box[data-state="done"] svg {
+  opacity: 1;
+}
+.box[data-state="doing"] {
+  box-shadow: inset 0 0 0 1.5px var(--hue);
+}
+.box[data-state="doing"]::after {
+  content: "";
+  width: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--hue);
+}
+
+/* something is being fetched: a quiet pulse where it will be */
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.pulse {
+  animation: pulse calc(var(--t-blink) * 1.4) var(--ease) infinite;
+}
+
+/* ── a vault's icon ────────────────────────────────────────────────────────── */
+.icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.icon-choice {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--tx-2);
+  --icon: 16px;
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+}
+.icon-choice:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.icon-choice[aria-checked="true"] {
+  background: var(--vault-soft);
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+}

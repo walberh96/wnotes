@@ -1,3 +1,4 @@
+/* The ground every screen stands on: reset, type, scrollbars, focus, selection. */
 *,
 *::before,
 *::after {
@@ -9,19 +10,18 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
 }
 
 body {
-  background: var(--bg);
+  background: var(--win);
   color: var(--tx);
-  font-family: var(--font);
-  font-size: 13px;
-  line-height: 1.5;
+  font: 400 var(--fs-md) / 1.4 var(--f-ui);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow: hidden;
-  /* App chrome is not selectable; the editors turn it back on. */
+  /* the window is an app, not a page: nothing is selected by dragging over chrome */
   user-select: none;
+  -webkit-user-select: none;
   cursor: default;
 }
 
@@ -30,148 +30,134 @@ textarea,
 [contenteditable],
 .selectable {
   user-select: text;
+  -webkit-user-select: text;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  margin: 0;
 }
 
 button {
-  font: inherit;
-  color: inherit;
-  background: none;
   border: 0;
   padding: 0;
+  background: none;
+  cursor: pointer;
+  text-align: inherit;
+}
+button:disabled {
   cursor: default;
 }
 
-input {
-  font: inherit;
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+
+a {
   color: inherit;
-  background: none;
-  border: 0;
+}
+
+/* one stroke for every icon; a context sets another size with --icon */
+svg.lucide {
+  width: var(--icon, 18px);
+  height: var(--icon, 18px);
+  stroke-width: 1.75px;
+  flex: none;
+}
+
+:focus {
   outline: none;
+}
+/* the ring is the open vault's hue; an element in a hue (data-hue) keeps the vault's ring */
+:focus-visible {
+  outline: 2px solid var(--vault);
+  outline-offset: 2px;
 }
 
 ::selection {
-  background: var(--ac-line);
-  color: #fff;
+  background: color-mix(in srgb, var(--vault) 32%, transparent);
+  color: var(--tx);
 }
 
+/* thin, quiet scrollbars that show on hover */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
-}
 ::-webkit-scrollbar-thumb {
-  background: var(--line-2);
-  border-radius: 6px;
+  background: var(--line);
   border: 3px solid transparent;
-  background-clip: content-box;
+  background-clip: padding-box;
+  border-radius: var(--r-full);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #33333f;
-  background-clip: content-box;
+  background: var(--line-strong);
   border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
-/* ── Our own title bar ────────────────────────────────────────────────── */
-.titlebar {
-  display: flex;
-  align-items: center;
-  height: var(--titlebar-h);
-  padding-left: 14px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
+/* a notebook's or a vault's color as a dot */
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hue);
   flex: none;
 }
 
-.titlebar-brand {
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  flex: 1;
-}
-.titlebar-brand span {
-  color: var(--ac-light);
+/* one line that ends in an ellipsis; its owner gives it a title attribute */
+.clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.titlebar-controls {
-  display: flex;
-  height: 100%;
-}
-.titlebar-controls button {
-  width: 44px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
+/* a small heading over a group: NOTEBOOKS, TAGS, LINKED FROM */
+.eyebrow {
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
   color: var(--tx-3);
-  transition: background var(--t-fast), color var(--t-fast);
-}
-.titlebar-controls button:hover {
-  background: var(--bg-hover);
-  color: var(--tx);
-}
-.titlebar-controls button.close:hover {
-  background: var(--err);
-  color: #fff;
 }
 
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* ── Shared utilities ─────────────────────────────────────────────────── */
-.kbd {
-  display: inline-block;
-  padding: 2px 6px;
-  border-radius: var(--r-sm);
-  background: var(--bg-input);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  font-size: 10px;
-  color: var(--tx-3);
-  font-family: var(--font);
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2.5px 9px;
-  border-radius: 20px;
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--ac-bg);
-  color: var(--ac-light);
-  box-shadow: inset 0 0 0 1px var(--ac-line);
-}
-.pill.todo {
-  background: var(--ok-bg);
-  color: var(--ok);
-  box-shadow: inset 0 0 0 1px var(--ok-line);
-}
-
-.empty-state {
-  height: 100%;
-  display: grid;
-  place-items: center;
-  text-align: center;
-  color: var(--tx-4);
-  font-size: 12.5px;
-  padding: 40px;
-}
-.empty-state .glyph {
-  font-size: 30px;
-  opacity: 0.35;
-  margin-bottom: 12px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
+}
+.spin {
+  animation: spin var(--t-spin) linear infinite;
 }
