@@ -1,37 +1,27 @@
-import { SlidersHorizontal } from "lucide-react";
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
+import { Settings, ShortcutSheet, useShortcutSheetKey } from "../../features/settings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { closeDialog, useUi } from "../ui";
+import { closeDialog, ui, useUi } from "../ui";
 import { closeWindowNow } from "../useCloseGuard";
 import { DeleteFolderDialog } from "./DeleteFolderDialog";
 
-/** The dialogs of the open vault: deleting a notebook, settings, closing with a failed save. */
+/** What opens over the open vault: deleting a notebook, the settings, the list of shortcuts,
+ *  closing with a failed save. */
 export function WorkspaceDialogs() {
   const dialog = useUi((s) => s.dialog);
+  const shortcuts = useUi((s) => s.shortcuts);
+  const hideShortcuts = useCallback(() => ui({ shortcuts: false }), []);
+  // `?` opens the list of shortcuts
+  useShortcutSheetKey(useCallback(() => ui({ shortcuts: true }), []));
   // the notebook being asked about stays named while its dialog leaves
   const folder = useRef("");
   if (dialog?.kind === "delete-folder") folder.current = dialog.id;
   return (
     <>
       {folder.current && <DeleteFolderDialog open={dialog?.kind === "delete-folder"} id={folder.current} onClose={closeDialog} />}
-      <Dialog
-        open={dialog?.kind === "settings"}
-        onClose={closeDialog}
-        title="Settings"
-        footer={
-          <Button variant="primary" onClick={closeDialog} data-autofocus>
-            Close
-          </Button>
-        }
-      >
-        <p className="soon-line">
-          <SlidersHorizontal />
-          <span>
-            The editor's type, the lock timings, backups and shortcuts will be set here. <strong>Coming in this version.</strong>
-          </span>
-        </p>
-      </Dialog>
+      <Settings open={dialog?.kind === "settings"} onClose={closeDialog} section={dialog?.kind === "settings" ? dialog.section : undefined} />
+      <ShortcutSheet open={shortcuts} onClose={hideShortcuts} />
       <Dialog
         open={dialog?.kind === "quit"}
         onClose={closeDialog}

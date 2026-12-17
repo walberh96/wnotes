@@ -270,42 +270,32 @@
   flex: 1;
 }
 
-/* ── a screen that is not built yet ────────────────────────────────────────── */
-.soon {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s-2);
-  padding: var(--s-5);
-  text-align: center;
-  color: var(--tx-2);
-}
-.soon-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 20px;
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--edge);
+/* ── the privacy screen ────────────────────────────────────────────────────── */
+.privacy {
+  position: absolute;
+  inset: 0;
+  z-index: 75;
   display: grid;
   place-items: center;
-  color: var(--vault);
-  margin-bottom: var(--s-3);
-  --icon: 26px;
+  background: color-mix(in srgb, var(--win) 72%, transparent);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fade) var(--ease);
 }
-.soon h2 {
-  font: 700 var(--fs-2xl) / 1.2 var(--f-display);
-  color: var(--tx);
+.privacy.on {
+  opacity: 1;
+  pointer-events: auto;
+  transition: none;
 }
-.soon p {
-  max-width: 360px;
-  font: 400 var(--fs-lg) / 1.5 var(--f-ui);
-}
-.soon-note {
-  font-size: var(--fs-md) !important;
-  color: var(--tx-3);
-  margin-bottom: var(--s-4);
+.privacy p {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx-2);
+  --icon: 16px;
 }
 
 /* ── a save that failed ────────────────────────────────────────────────────── */
@@ -376,12 +366,74 @@
   color: var(--vault);
 }
 
-.soon-line {
-  display: flex;
-  gap: var(--s-3);
-  --icon: 18px;
+/* ── a note's or a notebook's icon and color ───────────────────────────────── */
+.look {
+  width: 312px;
+  padding: var(--s-4);
 }
-.soon-line svg {
-  color: var(--vault);
-  margin-top: 2px;
+.look-in {
+  display: grid;
+  gap: var(--s-2);
+}
+.look-in .eyebrow + * {
+  margin-bottom: var(--s-2);
+}
+.look-in p {
+  font: 400 var(--fs-sm) / 1.45 var(--f-ui);
+  color: var(--tx-3);
+}
+
+/* ── the window broke: what happened, and whether the notes are safe ───────── */
+.crash {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  padding: var(--s-6);
+  text-align: center;
+  background: var(--win);
+  overflow: auto;
+}
+.crash h1 {
+  font: 700 var(--fs-3xl) / 1.15 var(--f-display);
+  letter-spacing: -0.018em;
+  max-width: 560px;
+}
+.crash p {
+  max-width: 520px;
+  font: 400 var(--fs-lg) / 1.55 var(--f-ui);
+  color: var(--tx-2);
+}
+.crash-saved {
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx);
+}
+.crash-saved.saved,
+.crash-saved.nothing {
+  box-shadow: inset 3px 0 0 var(--ok), inset 0 0 0 1px var(--line);
+}
+.crash-saved.not-saved {
+  box-shadow: inset 3px 0 0 var(--bad), inset 0 0 0 1px color-mix(in srgb, var(--bad) 45%, transparent);
+}
+.crash-saved b {
+  font-weight: 600;
+}
+.crash-actions {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.crash-error {
+  max-width: 620px;
+  margin-top: var(--s-3);
+  font: 400 var(--fs-sm) / 1.5 var(--f-mono);
+  color: var(--tx-3);
+  overflow-wrap: anywhere;
 }

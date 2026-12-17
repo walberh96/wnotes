@@ -33,6 +33,7 @@ export const CardSlot = memo(function CardSlot({ note, x, y, w, placed, deal, ti
       className="slot"
       data-id={note.id}
       data-drag={`note:${note.id}`}
+      data-order={note.id}
       data-x={x}
       data-y={y}
       style={{ width: w, transform: `translate(${x}px, ${y}px)`, visibility: placed ? "visible" : "hidden" }}

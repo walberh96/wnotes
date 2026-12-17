@@ -1,8 +1,9 @@
 /** What several controls do: the dock, the menus, the palette and the shortcuts call these. */
-import type { Scope } from "../core/select";
+import { sortNotes, type Scope } from "../core/select";
 import { useStore } from "../core/store";
 import type { Id, View } from "../core/types";
 import { toast } from "../ui/toastState";
+import { placeNotes } from "./board/order";
 import { layoutOf, setLayout } from "./layout";
 import { ui } from "./ui";
 
@@ -90,4 +91,12 @@ export function markdownOf(id: Id): string {
   const note = store().notes[id];
   if (!note) return "";
   return note.title.trim() ? `# ${note.title.trim()}\n\n${note.body}` : note.body;
+}
+
+/** Puts notes beside another in the order kept by hand (`settings.manualOrder`). The order
+ *  starts from what the board shows now, so notes never placed keep their place. */
+export function reorderNotes(ids: Id[], target: Id, after: boolean) {
+  const s = store();
+  const order = sortNotes(Object.values(s.notes), "manual", s.settings.manualOrder).map((n) => n.id);
+  s.setVaultSettings({ manualOrder: placeNotes(order, ids, target, after) });
 }

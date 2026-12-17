@@ -253,6 +253,13 @@ function Panel({ mode }: { mode: "all" | "templates" }) {
           )}
         </div>
 
+        {mode === "templates" && items[at]?.kind === "template" && (
+          <div className="pal-preview" aria-label="Preview of the template">
+            <b className="clip">{(items[at] as Extract<Item, { kind: "template" }>).note.title || "Untitled"}</b>
+            <pre>{(items[at] as Extract<Item, { kind: "template" }>).note.body.split("\n").slice(0, 9).join("\n") || "An empty template"}</pre>
+          </div>
+        )}
+
         <div className="pal-foot">
           <Kbd keys="ArrowUp" />
           <Kbd keys="ArrowDown" />

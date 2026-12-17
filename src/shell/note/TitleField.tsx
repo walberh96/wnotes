@@ -25,8 +25,10 @@ export function TitleField({ note, autoFocus }: { note: Note; autoFocus: boolean
       el.style.height = `${el.scrollHeight}px`;
     };
     fit();
+    // the pane's width is what rewraps the title; its own box is not watched, since fitting
+    // changes it (an observer that changes what it observes is reported as a loop)
     const seen = new ResizeObserver(fit);
-    seen.observe(el.parentElement!);
+    seen.observe(el.closest(".pane") ?? el.parentElement!);
     return () => seen.disconnect();
   }, [text]);
 

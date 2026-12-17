@@ -9,7 +9,8 @@ import { Kbd } from "../../ui/Kbd";
 import { spring } from "../../ui/motion";
 import { closeSheet } from "../actions";
 import { useLayout } from "../layout";
-import { ui } from "../ui";
+import { ui, useUi } from "../ui";
+import { History } from "./history/History";
 import { faceOf, fallbackOf, ghost, homeOf, nudge, unnudge } from "./home";
 import { morph, rest, type Parts, type Rect } from "./morph";
 import { NotePane } from "./NotePane";
@@ -45,6 +46,9 @@ function SheetBox({ id, closing, onClosed }: Props) {
   const focus = useStore((s) => s.focus);
   const folders = useFolders();
   const strip = useLayout().strip;
+  const view = useUi((u) => u.sheetView);
+  const board = useUi((u) => u.sheetBoard);
+  const assisted = useUi((u) => u.assistant);
   const [selection, setSelection] = useState<{ words: number; chars: number } | null>(null);
   const sheet = useRef<HTMLElement>(null);
   const shadow = useRef<HTMLDivElement>(null);
@@ -64,19 +68,20 @@ function SheetBox({ id, closing, onClosed }: Props) {
   };
   const radiusOf = (el: HTMLElement | null) => (el ? parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0 : 20);
 
-  // focus mode and the split change the sheet's box: it is drawn from the old box to the new
+  // focus mode, the split and the assistant beside it change the sheet's box: it is drawn from the old box to the new
   // one, and the text column travels from where it was
   useLayoutEffect(() => {
     const el = sheet.current!;
     const wide = split !== null && split !== id;
-    const was = { focus: el.classList.contains("focus"), wide: el.dataset.split === "true" };
-    if (closing || (was.focus === focus && was.wide === wide)) return;
+    const was = { focus: el.classList.contains("focus"), wide: el.dataset.split === "true", assisted: el.dataset.assisted === "true" };
+    if (closing || (was.focus === focus && was.wide === wide && was.assisted === assisted)) return;
     const moving = mounted.current;
     const a = own();
     const colA = panes.current!.getBoundingClientRect();
     const boxA = el.getBoundingClientRect();
     el.classList.toggle("focus", focus);
     el.dataset.split = String(wide);
+    el.dataset.assisted = String(assisted);
     if (!moving) return;
     const b = own();
     const colB = panes.current!.getBoundingClientRect();
@@ -88,7 +93,7 @@ function SheetBox({ id, closing, onClosed }: Props) {
       { x: [colA.left - boxA.left - (colB.left - boxB.left), 0], y: [colA.top - boxA.top - (colB.top - boxB.top), 0] },
       spring.soft,
     );
-  }, [focus, split, id, closing]);
+  }, [focus, split, id, closing, assisted]);
 
   // the card grows into the sheet
   useLayoutEffect(() => {
@@ -149,6 +154,9 @@ function SheetBox({ id, closing, onClosed }: Props) {
   // gone without closing (the vault was locked): nothing stays hidden on the board
   useEffect(() => () => ui({ sheetNote: null }), []);
 
+  // another note, or none: the sheet shows the note again, as text
+  useEffect(() => () => ui({ sheetView: "note", sheetBoard: false }), [id]);
+
   const beside = split !== null && split !== id ? split : null;
   return (
     <>
@@ -166,7 +174,8 @@ function SheetBox({ id, closing, onClosed }: Props) {
         <div ref={clip} className="sheet-clip">
           <div ref={inner} className="sheet-in">
             <SheetHead id={id} />
-            <div className="sheet-body">
+            {view === "history" && note && <History id={id} />}
+            <div className="sheet-body" hidden={view === "history" && !!note}>
               <div ref={panes} className="panes">
                 <motion.div
                   key={id}
@@ -175,7 +184,7 @@ function SheetBox({ id, closing, onClosed }: Props) {
                   animate={{ opacity: 1, y: 0 }}
                   transition={spring.pop}
                 >
-                  <NotePane id={id} side="main" onSelection={setSelection} />
+                  <NotePane id={id} side="main" onSelection={setSelection} board={board} />
                 </motion.div>
                 {beside && (
                   <motion.div key={beside} className="pane-wrap" initial={{ opacity: 0, x: 22 }} animate={{ opacity: 1, x: 0 }} transition={spring.pop}>

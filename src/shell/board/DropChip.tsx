@@ -14,7 +14,7 @@ export function DropChip({ folder, on, count, onClick }: Props) {
   const target = useDrag((s) => s.drag?.kind === "note" && s.over === folder.id);
   return (
     <span data-drop={folder.id} data-drop-notes="" className={`chip-drop ${target ? "target" : ""}`} data-hue={folder.color ?? "none"}>
-      <Chip on={on} hue={folder.color} count={count} onClick={onClick} title={folder.name}>
+      <Chip on={on} hue={folder.color} icon={folder.icon} count={count} onClick={onClick} title={folder.name}>
         {folder.name}
       </Chip>
     </span>

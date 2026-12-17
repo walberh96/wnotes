@@ -4,6 +4,8 @@ import { useFolders } from "../../core/hooks";
 import { hueOf, parsed, progressOf } from "../../core/select";
 import { useStore } from "../../core/store";
 import type { Id } from "../../core/types";
+import { TaskBoard } from "../../features/tasks";
+import { Glyph } from "../../ui/Glyph";
 import { IconButton } from "../../ui/IconButton";
 import { whenLong } from "../when";
 import { EditorSlot } from "./EditorSlot";
@@ -18,10 +20,12 @@ interface Props {
   /** `split`: the note beside the one in front, with its own way to close. */
   side: "main" | "split";
   onSelection?(sel: { words: number; chars: number } | null): void;
+  /** Its tasks as a board, in place of its text. */
+  board?: boolean;
 }
 
 /** One note in the sheet: its title, its meta line and its editor. */
-export function NotePane({ id, side, onSelection }: Props) {
+export function NotePane({ id, side, onSelection, board }: Props) {
   const note = useStore((s) => s.notes[id]);
   const folders = useFolders();
   const font = useStore((s) => s.app.editorFont);
@@ -42,12 +46,15 @@ export function NotePane({ id, side, onSelection }: Props) {
   const column = { "--editor-font": FACES[font], "--editor-size": `${size}px`, "--editor-width": `${width}ch` } as CSSProperties;
 
   return (
-    <section className="pane" data-hue={hue ?? "none"} data-side={side} style={column} aria-label={note.title || "Untitled"}>
+    <section className="pane" data-hue={hue ?? "none"} data-side={side} data-pane={id} style={column} aria-label={note.title || "Untitled"}>
       {side === "split" && (
         <IconButton className="pane-close" icon={X} label="Close this side" size="sm" onClick={() => useStore.getState().closeNote(id)} />
       )}
       <div className="pane-head">
-        <TitleField key={id} note={note} autoFocus={side === "main" && fresh} />
+        <div className="pane-title">
+          <Glyph name={note.icon} className="glyph pane-glyph" />
+          <TitleField key={id} note={note} autoFocus={side === "main" && fresh} />
+        </div>
         <p className="meta">
           {note.deleted !== null ? "In the trash · " : ""}
           Edited {whenLong(note.updated)}
@@ -67,9 +74,15 @@ export function NotePane({ id, side, onSelection }: Props) {
           )}
         </p>
       </div>
-      <div className="pane-editor">
-        <EditorSlot id={id} onSelection={onSelection} />
-      </div>
+      {board && total > 0 ? (
+        <div className="pane-board">
+          <TaskBoard noteId={id} />
+        </div>
+      ) : (
+        <div className="pane-editor">
+          <EditorSlot id={id} onSelection={onSelection} />
+        </div>
+      )}
     </section>
   );
 }

@@ -181,3 +181,15 @@
 .nav-edge:focus-visible {
   outline: none;
 }
+
+/* the small month, under Daily notes */
+.nav-month {
+  padding: 6px 2px 10px;
+}
+
+/* a notebook's icon, in its hue, where its dot would be */
+.nav-row > .nav-glyph {
+  --icon: 15px;
+  margin: 0 -3px 0 -3px;
+  color: var(--hue);
+}

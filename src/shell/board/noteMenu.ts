@@ -1,10 +1,11 @@
-import { Archive, ArchiveRestore, CopyPlus, ExternalLink, FolderInput, Pin, PinOff, SquareArrowOutUpRight, Trash2, Undo2 } from "lucide-react";
+import { Archive, ArchiveRestore, CopyPlus, ExternalLink, FolderInput, Palette, Pin, PinOff, SquareArrowOutUpRight, Trash2, Undo2 } from "lucide-react";
 import { buildTree, type TreeNode } from "../../core/select";
 import { useStore } from "../../core/store";
 import type { Id } from "../../core/types";
 import { openMenu, type MenuItem } from "../../ui/menuState";
 import type { Box } from "../../ui/place";
 import { archive, moveTo, togglePin, trash } from "../actions";
+import { ui } from "../ui";
 
 const store = () => useStore.getState();
 
@@ -50,7 +51,12 @@ export function noteMenu(at: Element | { x: number; y: number }, id: Id) {
       { label: pinned ? "Unpin" : "Pin", icon: pinned ? PinOff : Pin, run: () => togglePin(ids) },
       { label: "Move to…", icon: FolderInput, run: (anchor) => moveMenu(anchor, ids) },
     );
-    if (one) items.push({ label: "Duplicate", icon: CopyPlus, run: () => void store().duplicateNote(id) });
+    if (one) {
+      items.push(
+        { label: "Icon and color…", icon: Palette, run: (anchor) => ui({ look: { anchor, kind: "note", id } }) },
+        { label: "Duplicate", icon: CopyPlus, run: () => void store().duplicateNote(id) },
+      );
+    }
     items.push(
       { separator: true },
       first.archived

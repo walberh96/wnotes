@@ -4,6 +4,7 @@ import { parsed, progressOf } from "../../core/select";
 import { useStore } from "../../core/store";
 import type { Hue, Note } from "../../core/types";
 import { Button } from "../../ui/Button";
+import { Glyph } from "../../ui/Glyph";
 import { ProgressRing } from "../../ui/ProgressRing";
 import { useUi } from "../ui";
 import { whenShort } from "../when";
@@ -30,6 +31,7 @@ export const Row = memo(function Row({ note, hue, notebook, selected, onClick }:
     <div
       className={`row ${selected ? "selected" : ""} ${gone ? "gone" : ""}`}
       data-drag={`note:${note.id}`}
+      data-order={note.id}
       data-note={note.id}
       data-hue={hue ?? "none"}
       role="button"
@@ -50,6 +52,7 @@ export const Row = memo(function Row({ note, hue, notebook, selected, onClick }:
       <span className="row-mark">{selected ? <Check /> : <i className="dot" />}</span>
       <span className="row-main">
         <span className={`row-title clip ${title ? "" : "untitled"}`} title={title || undefined}>
+          <Glyph name={note.icon} className="glyph" />
           {title || "Untitled"}
         </span>
         {note.pinned && <Pin className="row-pin" aria-label="Pinned" />}

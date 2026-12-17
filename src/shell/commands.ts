@@ -4,8 +4,10 @@ import {
   Archive,
   ArrowLeftRight,
   CalendarCheck,
+  Download,
   FilePlus2,
   Focus,
+  Keyboard,
   LayoutTemplate,
   Library,
   Lock,
@@ -15,6 +17,7 @@ import {
   Rows3,
   Search,
   SlidersHorizontal,
+  Sparkles,
   SquarePlus,
   Trash2,
   X,
@@ -26,6 +29,7 @@ import { useStore } from "../core/store";
 import { matchKeys, type KeyPress, type Platform } from "../ui/keys";
 import { lock, newNote, toggleNavigator, toggleStrip, toggleView } from "./actions";
 import { openDialog, ui, useUi } from "./ui";
+import { checkForUpdates } from "./updates";
 
 export interface Command {
   id: string;
@@ -61,8 +65,11 @@ export const COMMANDS: Command[] = [
   { id: "go.templates", title: "Go to Templates", keys: "Mod+4", icon: FilePlus2, run: go({ kind: "templates" }) },
   { id: "go.archive", title: "Go to Archive", keys: "Mod+5", icon: Archive, run: go({ kind: "archive" }) },
   { id: "go.trash", title: "Go to Trash", keys: "Mod+6", icon: Trash2, run: go({ kind: "trash" }) },
+  { id: "assistant.open", title: "Ask your notes", keys: "Mod+J", icon: Sparkles, run: () => ui({ assistant: !useUi.getState().assistant }) },
   { id: "vault.lock", title: "Lock the vault", keys: "Mod+L", icon: Lock, run: () => void lock() },
   { id: "settings.open", title: "Open settings", keys: "Mod+,", icon: SlidersHorizontal, run: () => openDialog({ kind: "settings" }) },
+  { id: "shortcuts.show", title: "Show the keyboard shortcuts", keys: null, icon: Keyboard, run: () => ui({ shortcuts: true }) },
+  { id: "update.check", title: "Check for updates", keys: null, icon: Download, run: () => void checkForUpdates(true) },
   { id: "tab.close", title: "Close tab", keys: "Mod+W", icon: X, run: () => store().closeNote() },
   { id: "tab.next", title: "Next tab", keys: "Ctrl+Tab", icon: ArrowLeftRight, run: () => tab(1) },
   { id: "tab.previous", title: "Previous tab", keys: "Ctrl+Shift+Tab", icon: ArrowLeftRight, run: () => tab(-1) },

@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ClipboardCopy, CopyPlus, FilePlus2, FolderInput, SquareArrowOutUpRight, Trash2, Undo2 } from "lucide-react";
+import { Archive, ArchiveRestore, ClipboardCopy, CopyPlus, FilePlus2, FolderInput, History, Palette, SquareArrowOutUpRight, Trash2, Undo2 } from "lucide-react";
 import { useStore } from "../../core/store";
 import type { Id } from "../../core/types";
 import { openMenu, type MenuItem } from "../../ui/menuState";
@@ -47,9 +47,11 @@ export function sheetMenu(at: Element, id: Id) {
           { label: "Open a note in a new tab…", icon: SquareArrowOutUpRight, keys: "Mod+Enter", run: () => ui({ palette: "all", paletteTab: true }) },
           { label: "Duplicate", icon: CopyPlus, run: () => duplicate(id) },
           { label: "Move to…", icon: FolderInput, run: (anchor) => moveMenu(anchor, [id]) },
+          { label: "Icon and color…", icon: Palette, run: (anchor) => ui({ look: { anchor, kind: "note", id } }) },
           { separator: true },
           { label: "Copy as Markdown", icon: ClipboardCopy, run: () => void copyMarkdown(id) },
           { label: "Save as template", icon: FilePlus2, run: () => saveAsTemplate(id) },
+          { label: "History…", icon: History, run: () => ui({ sheetView: "history" }) },
           { separator: true },
           note.archived
             ? { label: "Take out of the archive", icon: ArchiveRestore, run: () => archive([id], false) }

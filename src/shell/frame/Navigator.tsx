@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useFolders, useNotes, useTags } from "../../core/hooks";
 import { buildTree, countByFolder, inScope } from "../../core/select";
+import { MiniMonth } from "../../features/calendar";
 import { useStore } from "../../core/store";
 import { IconButton } from "../../ui/IconButton";
 import { spring } from "../../ui/motion";
@@ -55,7 +56,7 @@ export function Navigator({ width }: { width: number }) {
 
   // the arrows walk the rows, as in any list
   const walk = (e: KeyboardEvent<HTMLElement>) => {
-    if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || !(e.target as Element).matches(".nav-row")) return;
+    if (e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp") || !(e.target as Element).matches(".nav-row")) return;
     const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".nav-row")];
     const next = rows[rows.indexOf(e.target as HTMLElement) + (e.key === "ArrowDown" ? 1 : -1)];
     if (next) {
@@ -86,6 +87,11 @@ export function Navigator({ width }: { width: number }) {
                   <span className="clip nav-label">{s.label}</span>
                   <span className="nav-count">{scopeCounts[i]}</span>
                 </button>
+                {s.scope.kind === "daily" && (
+                  <div className="nav-month">
+                    <MiniMonth />
+                  </div>
+                )}
               </li>
             );
           })}

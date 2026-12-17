@@ -2,11 +2,12 @@ import { ChevronRight } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import type { TreeNode } from "../../core/select";
 import { useStore } from "../../core/store";
+import { Glyph } from "../../ui/Glyph";
 import type { Id } from "../../core/types";
 import { setLayout } from "../layout";
 import { ui, useUi } from "../ui";
 import { useDrag } from "./dragState";
-import { folderMenu } from "./folderMenu";
+import { folderMenu, move } from "./folderMenu";
 import "./navigator.css";
 
 interface Props {
@@ -36,7 +37,9 @@ export function FolderRow({ node, depth, counts, folded, ...rest }: Props) {
 
   const key = (e: KeyboardEvent) => {
     if (e.target !== e.currentTarget) return;
-    if (e.key === "Enter" || e.key === " ") open();
+    // Alt and an arrow: one place up or down among the notebooks beside it
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) move(node.id, e.key === "ArrowUp" ? -1 : 1);
+    else if (e.key === "Enter" || e.key === " ") open();
     else if (e.key === "F2") ui({ renaming: node.id });
     else if (e.key === "ArrowRight" && node.children.length && closed) fold(false);
     else if (e.key === "ArrowLeft" && node.children.length && !closed) fold(true);
@@ -75,7 +78,7 @@ export function FolderRow({ node, depth, counts, folded, ...rest }: Props) {
         >
           <ChevronRight />
         </button>
-        <i className="dot" />
+        {node.icon ? <Glyph name={node.icon} className="glyph nav-glyph" /> : <i className="dot" />}
         {renaming ? (
           <input
             className="nav-rename"

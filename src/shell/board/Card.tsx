@@ -4,6 +4,7 @@ import { parsed, progressOf } from "../../core/select";
 import { useStore } from "../../core/store";
 import type { Hue, Note } from "../../core/types";
 import { Button } from "../../ui/Button";
+import { Glyph } from "../../ui/Glyph";
 import { ProgressRing } from "../../ui/ProgressRing";
 import { togglePin } from "../actions";
 import { useUi } from "../ui";
@@ -53,6 +54,7 @@ export const Card = memo(function Card({ note, hue, notebook, selected, wide, on
   const words = lead && <p>{lead}</p>;
   const heading = (
     <h3 className={title ? "" : "untitled"} title={title || undefined}>
+      <Glyph name={note.icon} className="glyph" />
       {title || "Untitled"}
     </h3>
   );

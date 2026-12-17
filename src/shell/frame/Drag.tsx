@@ -3,7 +3,7 @@ import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNo
 import { createPortal } from "react-dom";
 import { useStore } from "../../core/store";
 import type { Id } from "../../core/types";
-import { moveTo } from "../actions";
+import { moveTo, reorderNotes } from "../actions";
 import { useDrag } from "./dragState";
 import { dropZone, folderDrop, type Zone } from "./folderDrop";
 import "./frame.css";
@@ -21,7 +21,9 @@ const SLOP = 6;
  *
  * One listener for all of it: what can be dragged is marked `data-drag="note:<id>"` or
  * `"folder:<id>"`, where it can land `data-drop="<notebook id>"` (`data-drop-notes` when only
- * notes land there). Nothing is registered per card, so a board of hundreds costs nothing.
+ * notes land there); a card or row is `data-order="<note id>"`, and when the vault is ordered
+ * by hand a note dropped on one goes beside it. Nothing is registered per card, so a board
+ * of hundreds costs nothing.
  */
 export function Drag({ children }: { children: ReactNode }) {
   const drag = useDrag((s) => s.drag);
@@ -37,6 +39,14 @@ export function Drag({ children }: { children: ReactNode }) {
     const [kind, id] = source.dataset.drag!.split(":") as ["note" | "folder", Id];
     const from = { x: e.clientX, y: e.clientY };
     let moving = false;
+
+    // ordering by hand: the card or row the pointer is over, and the side the note would go
+    let beside: { el: HTMLElement; after: boolean } | null = null;
+    const mark = (next: typeof beside) => {
+      beside?.el.classList.remove("order-before", "order-after");
+      beside = next;
+      beside?.el.classList.add(beside.after ? "order-after" : "order-before");
+    };
 
     const place = (x: number, y: number) => {
       if (chip.current) chip.current.style.transform = `translate(${x + 12}px, ${y + 10}px)`;
@@ -66,6 +76,18 @@ export function Drag({ children }: { children: ReactNode }) {
       }
       const now = useDrag.getState();
       if (over !== now.over || zone !== now.zone) useDrag.setState({ over, zone });
+      const s = useStore.getState();
+      const other =
+        kind === "note" && !over && s.settings.sort === "manual" && s.scope.kind !== "trash"
+          ? document
+              .elementsFromPoint(ev.clientX, ev.clientY)
+              .map((n) => n.closest<HTMLElement>("[data-order]"))
+              .find((n) => n && n.dataset.order !== id && !s.selected.includes(n.dataset.order!))
+          : null;
+      if (!other) return mark(null);
+      const r = other.getBoundingClientRect();
+      const after = ev.clientY > r.top + r.height / 2;
+      if (beside?.el !== other || beside.after !== after) mark({ el: other, after });
     };
 
     const end = () => {
@@ -74,12 +96,14 @@ export function Drag({ children }: { children: ReactNode }) {
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("keydown", key, true);
       source.classList.remove("drag-source");
+      mark(null);
       useDrag.setState(idle);
       stop.current = () => {};
     };
 
     const up = () => {
       const { over, zone } = useDrag.getState();
+      const spot = beside && { target: beside.el.dataset.order!, after: beside.after };
       end();
       if (!moving) return;
       // the click that follows a drag is not a click on the card
@@ -87,6 +111,7 @@ export function Drag({ children }: { children: ReactNode }) {
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, true));
       const s = useStore.getState();
+      if (!over && spot && kind === "note") return reorderNotes(s.selected.includes(id) ? s.selected : [id], spot.target, spot.after);
       if (!over) return;
       if (kind === "note") return moveTo(s.selected.includes(id) ? s.selected : [id], over === ROOT ? null : over);
       if (over === ROOT) return s.moveFolder(id, null, Number.MAX_SAFE_INTEGER);

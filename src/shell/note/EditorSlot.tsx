@@ -10,12 +10,16 @@ import { editors } from "./editors";
 interface Props {
   id: Id;
   onSelection?(sel: { words: number; chars: number } | null): void;
+  /** A kept version of the note to read, in place of its text: `key` names it for the editor,
+   *  so each version is a document of its own. Nothing typed, nothing written. */
+  frozen?: { key: string; body: string };
 }
 
 /** The one place the editor is mounted: the store's records and actions as its props. */
-export function EditorSlot({ id, onSelection }: Props) {
-  const body = useStore((s) => s.notes[id]?.body ?? "");
-  const readOnly = useStore((s) => s.notes[id]?.deleted != null);
+export function EditorSlot({ id, onSelection, frozen }: Props) {
+  const live = useStore((s) => s.notes[id]?.body ?? "");
+  const body = frozen?.body ?? live;
+  const readOnly = useStore((s) => s.notes[id]?.deleted != null) || frozen !== undefined;
   const focusMode = useStore((s) => s.focus);
   const font = useStore((s) => s.app.editorFont);
   const size = useStore((s) => s.app.editorSize);
@@ -30,17 +34,18 @@ export function EditorSlot({ id, onSelection }: Props) {
   const own = useRef(body);
 
   useEffect(() => {
+    if (frozen) return;
     editors.set(id, handle);
     return () => void editors.delete(id);
-  }, [id]);
+  }, [id, frozen]);
 
   // the editor owns the text while the note is open; a change from outside it (another
   // computer through `remote`, a link renamed from another note) is handed to it
   useEffect(() => {
-    if (body === own.current) return;
+    if (frozen || body === own.current) return;
     own.current = body;
     handle.current?.replace(body);
-  }, [body, remote]);
+  }, [body, remote, frozen]);
 
   const typography = useMemo(() => ({ font, size, width }), [font, size, width]);
   const notes = useMemo(
@@ -55,17 +60,18 @@ export function EditorSlot({ id, onSelection }: Props) {
 
   const onChange = useCallback(
     (next: string) => {
+      if (frozen) return;
       own.current = next;
       useStore.getState().updateNote(id, { body: next });
     },
-    [id],
+    [id, frozen],
   );
   const s = useStore.getState;
 
   return (
     <Editor
       ref={handle}
-      noteId={id}
+      noteId={frozen?.key ?? id}
       value={body}
       onChange={onChange}
       readOnly={readOnly}

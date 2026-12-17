@@ -5,10 +5,13 @@ import { Menu } from "../ui/Menu";
 import { motionConfig } from "../ui/motion";
 import { Toasts } from "../ui/Toast";
 import { Tooltips } from "../ui/Tooltip";
+import { useCaptureToasts } from "./capture/captured";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { Flood } from "./frame/Flood";
 import { TitleBar } from "./frame/TitleBar";
 import { Workspace } from "./frame/Workspace";
 import { useUi } from "./ui";
+import { useUpdateCheck } from "./updates";
 import { useCloseGuard } from "./useCloseGuard";
 import { useShortcuts } from "./useShortcuts";
 import { Picker } from "./vaults/Picker";
@@ -43,20 +46,25 @@ export function Shell() {
   }, [hue]);
 
   useShortcuts();
+  useCaptureToasts();
+  useUpdateCheck();
   useCloseGuard();
 
   return (
     <MotionConfig {...motionConfig}>
       <div className="window">
         <TitleBar />
-        <div className="app">
-          {(!open || flooding) && <Picker leaving={flooding} />}
-          {flooding && <Flood origin={origin} target={workspace} />}
-          {open && <Workspace ref={workspace} />}
-        </div>
+        {/* the title bar stays when the app under it breaks: the window can still be moved and closed */}
+        <ErrorBoundary>
+          <div className="app">
+            {(!open || flooding) && <Picker leaving={flooding} />}
+            {flooding && <Flood origin={origin} target={workspace} />}
+            {open && <Workspace ref={workspace} />}
+          </div>
+          <VaultDialogs />
+          <RecoveryKeyDialog />
+        </ErrorBoundary>
       </div>
-      <VaultDialogs />
-      <RecoveryKeyDialog />
       <Menu />
       <Tooltips />
       <Toasts />

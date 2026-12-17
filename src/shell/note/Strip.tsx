@@ -5,6 +5,7 @@ import { outlineOf } from "../../core/markdown";
 import { backlinksOf, folderPath, hueOf, parsed } from "../../core/select";
 import { useStore } from "../../core/store";
 import type { Id } from "../../core/types";
+import { LocalMap } from "../../features/map";
 import { spring } from "../../ui/motion";
 import { STRIP_WIDTH } from "../layout";
 import { whenFull, whenShort } from "../when";
@@ -75,6 +76,13 @@ export function Strip({ id }: { id: Id }) {
           })
         ) : (
           <p className="strip-none">No note links here yet.</p>
+        )}
+
+        {back.length + parsed(note).links.length > 0 && (
+          <>
+            <h4 className="eyebrow">Map</h4>
+            <LocalMap noteId={id} />
+          </>
         )}
 
         <h4 className="eyebrow">Tags</h4>

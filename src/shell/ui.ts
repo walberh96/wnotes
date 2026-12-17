@@ -1,6 +1,8 @@
 /** What is on screen that is not the vault's: the palette, the picked vault, the dialogs. */
 import { create } from "zustand";
 import type { Hue, Id } from "../core/types";
+import type { SectionId } from "../features/settings";
+import type { Box } from "../ui/place";
 
 export type DialogKind =
   | { kind: "new-vault" }
@@ -8,7 +10,7 @@ export type DialogKind =
   | { kind: "delete-vault"; id: Id }
   | { kind: "forgot"; id: Id }
   | { kind: "delete-folder"; id: Id }
-  | { kind: "settings" }
+  | { kind: "settings"; section?: SectionId }
   /** The window was asked to close while a save had failed. */
   | { kind: "quit" };
 
@@ -41,6 +43,16 @@ interface Ui {
   sheetNote: Id | null;
   /** The palette opens what is picked in a new tab. */
   paletteTab: boolean;
+  /** What the sheet shows of its note: the note itself, or its kept versions. */
+  sheetView: "note" | "history";
+  /** The note's tasks as a board, in place of its text. */
+  sheetBoard: boolean;
+  /** The assistant's panel is open. */
+  assistant: boolean;
+  /** The list of shortcuts is open (`?`). */
+  shortcuts: boolean;
+  /** The icon and color of a note or a notebook are being chosen, in a popover at `anchor`. */
+  look: { anchor: Box; kind: "note" | "folder"; id: Id } | null;
 }
 
 export const useUi = create<Ui>(() => ({
@@ -53,6 +65,11 @@ export const useUi = create<Ui>(() => ({
   renaming: null,
   sheetNote: null,
   paletteTab: false,
+  sheetView: "note",
+  sheetBoard: false,
+  assistant: false,
+  shortcuts: false,
+  look: null,
 }));
 
 export const ui = useUi.setState;

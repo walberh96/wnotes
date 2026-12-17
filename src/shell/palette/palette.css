@@ -159,3 +159,24 @@
   place-items: center;
   --icon: 11px;
 }
+
+/* the template the selection is on, as it will start the note */
+.pal-preview {
+  flex: none;
+  max-height: 190px;
+  overflow: hidden;
+  padding: var(--s-3) 18px;
+  box-shadow: inset 0 1px 0 var(--line);
+  display: grid;
+  gap: 6px;
+}
+.pal-preview b {
+  font: 600 var(--fs-md) / 1.2 var(--f-ui);
+}
+.pal-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 var(--fs-sm) / 1.55 var(--f-mono);
+  color: var(--tx-2);
+}

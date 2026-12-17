@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { useFolders } from "../../core/hooks";
 import { hueOf } from "../../core/select";
 import { useStore } from "../../core/store";
+import { Glyph } from "../../ui/Glyph";
 import "./note.css";
 
 /** The notes open as tabs, when there is more than one. Middle click or the × closes one. */
@@ -40,7 +41,7 @@ export function Tabs() {
               }
             }}
           >
-            <i className="dot" />
+            {note.icon ? <Glyph name={note.icon} className="glyph tab-glyph" /> : <i className="dot" />}
             <span className="clip">{title}</span>
             <button
               type="button"

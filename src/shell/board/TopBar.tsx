@@ -1,4 +1,4 @@
-import { ArrowUpDown, LayoutDashboard, Plus, Rows3, Search } from "lucide-react";
+import { ArrowUpDown, CalendarCheck, ChevronDown, LayoutDashboard, LayoutTemplate, Plus, Rows3, Search, SquarePlus } from "lucide-react";
 import { useMemo } from "react";
 import { useFolders, useNotes } from "../../core/hooks";
 import { alive, buildTree, countByFolder } from "../../core/select";
@@ -11,7 +11,7 @@ import { IconButton } from "../../ui/IconButton";
 import { Kbd } from "../../ui/Kbd";
 import { openMenu } from "../../ui/menuState";
 import { newNote, setView, viewOf } from "../actions";
-import { useKeysOf } from "../commands";
+import { keysOf, useKeysOf } from "../commands";
 import { useArrival } from "../frame/arrival";
 import { ui } from "../ui";
 import { DropChip } from "./DropChip";
@@ -21,6 +21,7 @@ export const SORTS: { sort: Sort; label: string }[] = [
   { sort: "updated", label: "Last edited" },
   { sort: "created", label: "Created" },
   { sort: "title", label: "Title" },
+  { sort: "manual", label: "By hand" },
 ];
 
 function sortMenu(at: Element) {
@@ -36,6 +37,21 @@ function sortMenu(at: Element) {
       { label: "Compact", checked: s.settings.density === "compact", run: () => useStore.getState().setVaultSettings({ density: "compact" }) },
     ],
     "Sort and density",
+    "bottom-end",
+  );
+}
+
+/** The ways to start a note, beside the New note button. */
+function newMenu(at: Element) {
+  const keymap = useStore.getState().app.keymap;
+  openMenu(
+    at,
+    [
+      { label: "New note", icon: SquarePlus, keys: keysOf("note.new", keymap) ?? undefined, run: newNote },
+      { label: "New note from template…", icon: LayoutTemplate, keys: keysOf("note.from-template", keymap) ?? undefined, run: () => ui({ palette: "templates" }) },
+      { label: "Today's note", icon: CalendarCheck, keys: keysOf("note.today", keymap) ?? undefined, run: () => void useStore.getState().openDaily() },
+    ],
+    "Ways to start a note",
     "bottom-end",
   );
 }
@@ -93,9 +109,14 @@ export function TopBar() {
           <IconButton icon={LayoutDashboard} label="Board" keys={viewKeys} active={view === "board"} onClick={() => setView("board")} />
           <IconButton icon={Rows3} label="List" keys={viewKeys} active={view === "list"} onClick={() => setView("list")} />
         </div>
-        <Button variant="primary" icon={Plus} onClick={newNote} data-tip="New note" data-keys={newKeys} className="bar-new">
-          New note
-        </Button>
+        <div className="bar-new-group">
+          <Button variant="primary" icon={Plus} onClick={newNote} data-tip="New note" data-keys={newKeys} className="bar-new">
+            New note
+          </Button>
+          <button type="button" className="bar-new-more" aria-label="More ways to start a note" aria-haspopup="menu" data-tip="From a template, or today's note" onClick={(e) => newMenu(e.currentTarget)}>
+            <ChevronDown />
+          </button>
+        </div>
       </Enter>
     </header>
   );

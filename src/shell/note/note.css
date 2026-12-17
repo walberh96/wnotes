@@ -15,6 +15,11 @@
   width: var(--w);
   transform-origin: 0 0;
 }
+/* the assistant is open beside it: the sheet makes room, so nothing of the note is covered */
+.sheet[data-assisted="true"] {
+  --w: min(max(var(--sheet-w), 62%), 1120px, calc(100% - 420px));
+  left: var(--s-5);
+}
 .sheet[data-split="true"] {
   --w: min(1560px, calc(100% - 48px));
 }
@@ -189,6 +194,10 @@
   min-height: 0;
   display: flex;
 }
+/* the history has the sheet: the note waits, as it is, behind it */
+.sheet-body[hidden] {
+  display: none;
+}
 .panes {
   flex: 1;
   min-width: 0;
@@ -227,6 +236,21 @@
 }
 .sheet.focus .pane-head {
   padding-top: 60px;
+}
+/* the note's icon, beside its title */
+.pane-title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+}
+.pane-glyph {
+  --icon: 26px;
+  margin: 5px 0 0;
+  flex: none;
+}
+.tab-glyph {
+  --icon: 13px;
+  margin: 0;
 }
 .note-title {
   display: block;
@@ -433,4 +457,12 @@
 }
 .workspace > .ghost > * {
   height: 100%;
+}
+
+/* the note's tasks as a board, in place of its text */
+.pane-board {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s-3) var(--s-4) var(--s-5);
 }

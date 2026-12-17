@@ -29,6 +29,12 @@ export function Board() {
     <div className="board">
       <TopBar />
       <ScopeLine count={notes.length} />
+      {scope.kind === "templates" && (
+        <p className="scope-hint">
+          A template is a note to make other notes from. In it, <code>{"{{date}}"}</code>, <code>{"{{time}}"}</code>, <code>{"{{weekday}}"}</code> and{" "}
+          <code>{"{{title}}"}</code> are filled in when the note is made.
+        </p>
+      )}
       {notes.length === 0 ? <EmptyBoard key={key} /> : view === "board" ? <Cards key={key} notes={notes} /> : <ListView key={key} notes={notes} />}
       <SelectionBar />
     </div>
