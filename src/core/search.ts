@@ -108,7 +108,7 @@ export class SearchIndex {
       else this.index.add(doc);
       this.held.set(note.id, note);
     }
-    for (const id of [...this.held.keys()]) {
+    for (const id of this.held.keys()) {
       if (!seen.has(id)) {
         this.index.discard(id);
         this.held.delete(id);
