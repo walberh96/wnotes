@@ -1,0 +1,40 @@
+/* The quick-capture window: one field and its three keys. */
+.capture {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  box-shadow: inset 0 3px 0 var(--vault);
+}
+.capture textarea {
+  flex: 1;
+  min-height: 0;
+  padding: 22px 22px var(--s-2);
+  border: 0;
+  background: none;
+  resize: none;
+  font: 400 var(--fs-xl) / 1.5 var(--f-ui);
+  color: var(--tx);
+  caret-color: var(--vault);
+}
+.capture textarea:focus-visible {
+  outline: none;
+}
+.capture textarea::placeholder {
+  color: var(--tx-3);
+}
+.capture footer {
+  flex: none;
+  display: flex;
+  gap: var(--s-4);
+  padding: 10px 22px 14px;
+  font: 400 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.capture footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
