@@ -103,7 +103,8 @@ function build(view: EditorView, fresh: boolean, before: Set<number>): { deco: D
           if (!url || marks.length < 4) return;
           const href = doc.sliceString(url.from, url.to);
           if (marks[1].from > marks[0].to)
-            out.push(Decoration.mark({ class: "wn-url", attributes: { "data-href": href } }).range(marks[0].to, marks[1].from));
+            // the address shows on hover: a link's words may name one place and lead to another
+            out.push(Decoration.mark({ class: "wn-url", attributes: { "data-href": href, title: href } }).range(marks[0].to, marks[1].from));
           if (reveal(node.from, node.to)) {
             mark(marks[0].from, marks[0].to);
             mark(marks[1].from, node.to, "wn-mark wn-href");
