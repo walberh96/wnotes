@@ -176,6 +176,20 @@ describe("notes", () => {
     expect(store().openDaily("2026-12-17")).toBe(id);
   });
 
+  it("fills a template's date, time and title when a note is made from it", async () => {
+    await openStudio();
+    const template = store().createNote({ title: "Standup {{date}}", body: "# {{title}}\n{{weekday}} at {{ time }}\n{{unknown}}", template: true });
+    const id = store().noteFromTemplate(template);
+    const made = store().notes[id];
+    expect(made.template).toBe(false);
+    expect(made.title).toMatch(/^Standup \d{4}-\d{2}-\d{2}$/);
+    expect(made.body).toMatch(new RegExp(`^# ${made.title}\\n[A-Z][a-z]+day at \\d{2}:\\d{2}\\n\\{\\{unknown\\}\\}$`));
+    store().setVaultSettings({ dailyTemplate: template });
+    const dayId = store().openDaily("2026-12-25");
+    const day = store().notes[dayId];
+    expect(day.body.startsWith("# Fri, Dec 25, 2026\nFriday at ")).toBe(true);
+  });
+
   it("changes a task from outside the editor", async () => {
     await openStudio();
     const plan = titled("Atlas 2.0 release plan");

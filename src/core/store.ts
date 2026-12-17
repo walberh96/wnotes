@@ -192,6 +192,18 @@ const closed = {
 
 const byId = <T extends { id: Id }>(list: T[]): Record<Id, T> => Object.fromEntries(list.map((x) => [x.id, x]));
 
+/** In a template, `{{date}}`, `{{time}}`, `{{weekday}}` and `{{title}}` become the moment's. */
+export function fillTemplate(text: string, at: number, title = ""): string {
+  const d = new Date(at);
+  const values: Record<string, string> = {
+    date: dayOf(at),
+    time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
+    weekday: new Intl.DateTimeFormat("en", { weekday: "long" }).format(d),
+    title,
+  };
+  return text.replace(/\{\{\s*(date|time|weekday|title)\s*\}\}/g, (_, key: string) => values[key]);
+}
+
 const dayTitle = (day: string) =>
   new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(
     new Date(`${day}T12:00:00`),
@@ -475,7 +487,10 @@ export const useStore = create<State>((set, get) => {
 
     noteFromTemplate: (template) => {
       const t = get().notes[template];
-      return get().createNote(t ? { title: t.title, body: t.body, icon: t.icon, color: t.color, template: false } : {});
+      if (!t) return get().createNote();
+      const now = Date.now();
+      const title = fillTemplate(t.title, now);
+      return get().createNote({ title, body: fillTemplate(t.body, now, title), icon: t.icon, color: t.color, template: false });
     },
 
     openDaily: (day = dayOf(Date.now())) => {
@@ -486,11 +501,13 @@ export const useStore = create<State>((set, get) => {
         return existing.id;
       }
       const template = s.settings.dailyTemplate ? s.notes[s.settings.dailyTemplate] : undefined;
+      const title = dayTitle(day);
       return get().createNote({
-        title: dayTitle(day),
+        title,
         daily: day,
         folder: s.settings.dailyFolder && s.folders[s.settings.dailyFolder] ? s.settings.dailyFolder : null,
-        body: template?.body ?? "",
+        // the day's own date, at the time it is now
+        body: template ? fillTemplate(template.body, new Date(`${day}T${new Date().toTimeString().slice(0, 8)}`).getTime(), title) : "",
         pinned: false,
         template: false,
       });
