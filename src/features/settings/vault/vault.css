@@ -1,0 +1,62 @@
+/* This vault: who it is, at the top, in its own color. */
+.vt-card {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-5);
+  border-radius: var(--r-lg);
+  background: linear-gradient(100deg, var(--hue-soft), transparent 70%), var(--board);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  --orb: 52px;
+}
+.vt-card-text {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.vt-card-text b {
+  font: 700 var(--fs-xl) / 1.2 var(--f-display);
+  color: var(--tx);
+}
+.vt-card-text span {
+  font: 400 var(--fs-sm) / 1.3 var(--f-ui);
+  color: var(--tx-2);
+}
+.vt-path {
+  padding: 9px var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  justify-self: stretch;
+}
+.vt-steps {
+  display: grid;
+  gap: var(--s-3);
+  counter-reset: step;
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  /* the line under the heading runs the section's width; the text keeps its measure */
+  max-width: none;
+}
+.vt-steps li {
+  position: relative;
+  padding-left: 34px;
+  counter-increment: step;
+  max-width: 62ch;
+}
+.vt-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--tx);
+  font: 600 var(--fs-sm) / 22px var(--f-ui);
+  text-align: center;
+}
+.vt-why {
+  margin-top: var(--s-3);
+}
