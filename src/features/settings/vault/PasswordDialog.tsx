@@ -87,7 +87,11 @@ function Form({ task, onClose, onDone }: { task: PasswordTask; onClose(): void; 
           </span>
         </p>
       )}
+      {task === "add" && <p>Adding a password also deletes this vault's earlier backups, which were not encrypted, and makes a new one.</p>}
       {task === "change" && <p>The notes are not rewritten, and the recovery key stays the same.</p>}
+      {task === "change" && (
+        <p>Changing the password does not lock out someone who kept an old copy of this vault's folder and the old password.</p>
+      )}
       {task === "remove" && (
         <p className="notice">
           <LockOpen />

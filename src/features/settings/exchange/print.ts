@@ -9,6 +9,9 @@ export function printHtml(html: string): Promise<void> {
     frame.className = "ex-print";
     frame.setAttribute("aria-hidden", "true");
     frame.tabIndex = -1;
+    // one more lock: nothing in the note's page can run a script, open a window or leave the
+    // frame; same-origin so its `print()` can be called from here, modals for the print dialog
+    frame.setAttribute("sandbox", "allow-same-origin allow-modals");
     frame.srcdoc = html;
     // `load` comes after the page's pictures: none is missing on paper
     frame.addEventListener("load", () => {
