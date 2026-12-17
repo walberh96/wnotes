@@ -40,9 +40,12 @@ core.
   blobs/<blob id>       one file per attachment
 ```
 
-**Why logs, and one per computer.** A log file reveals its size and nothing else: not how many
-notes there are, nor how big each is, nor when each was touched. A save appends one small
-frame instead of rewriting the vault. The history of a note is already there. And because a
+**Why logs, and one per computer.** Whoever sees the folder (the service that syncs it) learns
+from a log how many revisions that computer wrote, the size of each rounded up to a kilobyte,
+and when each was appended. It does not learn which note a revision belongs to, its title or
+its text, nor how many notes there are: a note, a folder, a setting and a computer's name are
+all frames, and a short one of any kind is one kilobyte. Attachments are a file each, so their
+number and their sizes show. A save appends one small frame instead of rewriting the vault. The history of a note is already there. And because a
 log has a single writer, a folder synced by iCloud, Dropbox, OneDrive or Syncthing never has two
 computers writing the same file, so the sync service has nothing to conflict on.
 
@@ -58,15 +61,28 @@ password; it is *wrapped* (XChaCha20-Poly1305) once per slot:
   recovery key is 24 characters of Crockford base32 in six groups, made by the core and shown
   once.
 
-Changing the password rewraps the data key: no data is rewritten. Opening with the recovery
-key asks for a new password and makes a new recovery key. A vault without a password has no
+Changing the password rewraps the data key: no data is rewritten, and the key itself does not
+change. So an older copy of `vault.json` (a backup, the sync service's history) still opens
+with the password it was written under, and with it everything written since: a changed
+password keeps out whoever learns only the new state of the folder, not someone who kept an
+old description and knows the old password. Replacing the key would mean rewriting every
+computer's log from one of them, which is not safe while another may be writing its own.
+Opening with the recovery key asks for a new password and makes a new recovery key. A vault without a password has no
 slots and its frames are plain JSON.
 
-**A log file** starts with the line `WNLOG2 <vault id> <device id>\n`. After it come frames,
-each `u32 length (LE) | payload`. In a protected vault the payload is
-`nonce (24 bytes) | ciphertext and tag`, with the vault id, the device id and the frame's
-index as associated data, so a frame cannot be moved, repeated or taken from another log. In
-an unprotected vault the payload is the JSON itself.
+**A log file** starts with the line `WNLOG2 <vault id> <device id> <epoch>\n`. After it come
+frames, each `u32 length (LE) | payload`. In a protected vault the payload is
+`nonce (24 bytes) | ciphertext and tag` of the frame's JSON padded with spaces to a multiple
+of 1024 bytes, with the vault id, the device id, the epoch and the frame's index as
+associated data, so a frame cannot be moved, repeated or taken from another log. The epoch is
+random and new each time a log is rewritten whole (compacting, a change of protection): a
+frame of the file as it was before does not read in the file that replaced it. In an
+unprotected vault the payload is the JSON itself.
+
+What the folder cannot show is a log cut back to an earlier frame, or one that is gone: every
+frame left still reads. So each computer keeps, in its config folder, the highest clock it
+has seen in each log; a log that ends lower, or is missing, opens with a warning to the
+person, on what is there.
 
 **A frame's JSON** is one revision of one record:
 
