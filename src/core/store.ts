@@ -742,7 +742,8 @@ export const useStore = create<State>((set, get) => {
     },
 
     retrySave: async () => {
-      set({ save: "dirty" });
+      // with nothing left to write there is nothing to retry: the error is over
+      set({ save: hasPending() ? "dirty" : "idle", saveError: null });
       await get().flush();
     },
   };
