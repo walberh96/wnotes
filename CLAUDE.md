@@ -40,9 +40,11 @@ disk, and a React UI (`src/`) that only draws. The README says what the app does
 - Run the "App" workflow by hand on `main` first, and tag only a commit that passed on the
   three systems. A release that came out wrong is marked as superseded, never deleted, and its
   tag is never moved.
-- Updates are signed. The private key is not in the repo: it is a GitHub secret
-  (`TAURI_SIGNING_PRIVATE_KEY`, with its password); losing it means installed apps can never
-  update again.
+- Updates inside the app are off, by the owner's choice (2026-12-17): a build carries a
+  placeholder key and says they are not set up. The updater, the workflow's signing branch and
+  its `feed` job are in place and have never run with a key. Turning them on means a key pair
+  whose private half is a GitHub secret (`TAURI_SIGNING_PRIVATE_KEY`, with its password);
+  losing that key means installed apps can never update again. Do not make one unasked.
 
 ## Commits
 

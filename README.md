@@ -11,6 +11,7 @@ a folder you already sync, and then it is the same vault on all of them.
 
 Installers for Windows, macOS (Apple Silicon) and Linux are on the
 [releases page](https://github.com/walberh96/wnotes/releases/latest).
+The app does not update itself yet: a new version is a new download from that page.
 
 | System | File | First launch |
 | --- | --- | --- |
@@ -94,7 +95,6 @@ The notes as a graph of their links.
   into the open vault's inbox.
 - **An assistant** that summarizes a note or answers from your notes, with a model that runs
   on your computer ([Ollama](https://ollama.com)). Notes are never sent anywhere else.
-- **Updates** inside the app, signed.
 
 ![Settings](docs/screenshots/settings.webp)
 
