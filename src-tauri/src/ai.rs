@@ -1,7 +1,7 @@
 //! The local model: Ollama's HTTP API, on this computer and nowhere else.
 //! Notes are sent to it, so the endpoint is checked before every request.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -10,7 +10,8 @@ use crate::error::{Code, CoreError, Result};
 use crate::model::ChatMessage;
 
 /// The endpoint as requests are built on it, or a refusal: plain http to
-/// `localhost`, `127.0.0.1` or `::1`, with no user and no password in it.
+/// `localhost`, `127.0.0.1` or `::1`, with no user and no password in it,
+/// and no query or fragment: either would swallow the path a request adds.
 pub fn endpoint(base: &str) -> Result<String> {
     let refused = || {
         CoreError::invalid(
@@ -19,16 +20,26 @@ pub fn endpoint(base: &str) -> Result<String> {
     };
     let url = tauri::Url::parse(base.trim()).map_err(|_| refused())?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if url.scheme() != "http" || !local || !url.username().is_empty() || url.password().is_some() {
+    let plain = url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
+    if url.scheme() != "http" || !local || !plain {
         return Err(refused());
     }
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
 
+/// The most one line of the model's answer, and the whole answer, can be:
+/// a server that never ends either is not left to fill the memory.
+const MAX_LINE: u64 = 1 << 20;
+const MAX_ANSWER: usize = 8 << 20;
+
 fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(3)))
+            // A model may take minutes to load and to answer; a server that
+            // stops talking altogether does not hold the request for ever.
+            .timeout_recv_response(Some(Duration::from_secs(5 * 60)))
+            .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
             .http_status_as_error(false)
             // A redirect or a proxy from the environment would carry the
             // notes off this computer.
@@ -92,8 +103,10 @@ pub fn chat(
     let mut line = String::new();
     while !stopped() {
         line.clear();
-        match lines.read_line(&mut line) {
+        match (&mut lines).take(MAX_LINE).read_line(&mut line) {
             Ok(0) => break,
+            // A line past the limit is not a piece of an answer.
+            Ok(_) if !line.ends_with('\n') && line.len() as u64 >= MAX_LINE => break,
             Ok(_) => {}
             // The server went away mid-answer: what arrived is what there is.
             Err(_) if !answer.is_empty() => break,
@@ -106,7 +119,7 @@ pub fn chat(
             return Err(refusal(&line));
         }
         if let Some(token) = piece["message"]["content"].as_str().filter(|t| !t.is_empty()) {
-            if stopped() {
+            if stopped() || answer.len() + token.len() > MAX_ANSWER {
                 break;
             }
             answer.push_str(token);
@@ -262,5 +275,29 @@ mod tests {
             assert_eq!(err.code, Code::Unavailable);
             assert_eq!(err.message, "The model server did not answer. Is Ollama running?");
         }
+    }
+
+    #[test]
+    fn an_address_with_a_query_or_a_fragment_is_refused() {
+        // What follows `?` or `#` would swallow the path every request adds.
+        for odd in ["http://localhost:2375/containers/json?x=", "http://127.0.0.1:9222/json#", "http://localhost:11434/?"] {
+            assert_eq!(endpoint(odd).unwrap_err().code, Code::Invalid, "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_never_ends_and_an_answer_without_end_are_cut() {
+        // A line past the limit is not an answer: what came before it is.
+        let endless = "x".repeat(2 * MAX_LINE as usize);
+        let (base, served) = server("200 OK", vec![piece("before", false), endless, "\n".into(), piece("after", false)]);
+        assert_eq!(chat(&base, "m", &message("hi"), &|| false, &mut |_| {}).unwrap(), "before");
+        served.join().unwrap();
+
+        let half_a_megabyte = "y".repeat(512 * 1024);
+        let chunks = (0..20).map(|_| piece(&half_a_megabyte, false)).collect();
+        let (base, served) = server("200 OK", chunks);
+        let answer = chat(&base, "m", &message("hi"), &|| false, &mut |_| {}).unwrap();
+        assert!(answer.len() <= MAX_ANSWER && answer.len() >= MAX_ANSWER - half_a_megabyte.len());
+        served.join().unwrap();
     }
 }

@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod backup;
+pub mod clocks;
 pub mod commands;
 pub mod crypto;
 pub mod device;
@@ -8,6 +9,7 @@ pub mod error;
 pub mod export;
 pub mod fold;
 pub mod format1;
+pub mod grants;
 pub mod import;
 pub mod keys;
 pub mod library;
@@ -58,15 +60,35 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            // No window leaves the app's own pages, whatever its page asks for.
+            tauri::plugin::Builder::<tauri::Wry>::new("stay-home")
+                .on_navigation(|webview, url| commands::stays_home(url, webview.config().build.dev_url.as_ref()))
+                .build(),
+        )
         .manage(Mutex::new(session::Session::default()))
+        .manage(commands::Picked(Mutex::new(grants::Grants::at_start(
+            cfg!(debug_assertions),
+            std::env::var(grants::DEV_GRANT).ok(),
+        ))))
         .manage(commands::Watch::default())
         .manage(commands::Ai::default())
         .manage(commands::FoundUpdate::default())
+        .manage(commands::Quitting::default())
         .register_uri_scheme_protocol(protocol::SCHEME, |context, request| {
             let session = context.app_handle().state::<Mutex<session::Session>>();
-            protocol::answer(&session, &request)
+            protocol::answer(&session, context.webview_label(), &request)
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_menu(commands::menu(app.handle())?)?;
+                app.on_menu_event(|app, event| {
+                    if event.id() == commands::QUIT_ITEM {
+                        commands::request_quit(app);
+                    }
+                });
+            }
             if let Ok(library) = commands::library(app.handle()) {
                 let shortcut = settings::get(&library.config).capture_shortcut;
                 commands::register_capture(app.handle(), &shortcut);
@@ -116,12 +138,13 @@ pub fn run() {
             commands::set_content_protected,
             commands::capture_submit,
             commands::capture_cancel,
+            commands::quit,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start WNotes")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                commands::quit(app);
+                commands::close_at_exit(app);
             }
         });
 }

@@ -13,7 +13,6 @@
 //! | 36     | 24    | nonce                    |
 //! | 60     | ..    | ciphertext + tag (16 B)  |
 
-use std::fs;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -45,7 +44,7 @@ pub struct Meta {
 }
 
 pub fn read_meta(dir: &Path) -> Option<Meta> {
-    serde_json::from_slice(&fs::read(dir.join(META_FILE)).ok()?).ok()
+    serde_json::from_slice(&disk::read_file(&dir.join(META_FILE), disk::MAX_DESCRIPTION).ok()?).ok()
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,7 +98,7 @@ fn unreadable() -> CoreError {
 }
 
 fn read_file(file: &Path) -> Result<Vec<u8>> {
-    fs::read(file).map_err(|e| match e.kind() {
+    disk::read_file(file, disk::MAX_LOG).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => CoreError::missing("The old vault's file is missing."),
         _ => CoreError::io("read the old vault's file")(e),
     })
@@ -149,7 +148,7 @@ fn task_list(items: &[OldItem]) -> String {
 
 /// Reads an encrypted file. A password that does not open it is
 /// `wrong-password`, for the backoff to count.
-pub fn read_encrypted(file: &Path, password: &str) -> Result<Converted> {
+pub fn read_encrypted(file: &Path, password: &str, own: &KdfParams) -> Result<Converted> {
     let bytes = read_file(file)?;
     if bytes.len() < HEADER_LEN || &bytes[..MAGIC.len()] != MAGIC || bytes[7] != VERSION {
         return Err(unreadable());
@@ -162,7 +161,7 @@ pub fn read_encrypted(file: &Path, password: &str) -> Result<Converted> {
     };
     let salt: [u8; SALT_LEN] = bytes[20..36].try_into().expect("sixteen bytes");
     let nonce: [u8; NONCE_LEN] = bytes[36..60].try_into().expect("twenty-four bytes");
-    check_kdf(&kdf)?;
+    check_kdf(&kdf, own)?;
     let key = derive_key(password, &salt, &kdf).map_err(|_| unreadable())?;
     let json = decrypt(&key, &nonce, &bytes[HEADER_LEN..])
         .map_err(|_| CoreError::new(Code::WrongPassword, WRONG_PASSWORD))?;
@@ -190,6 +189,7 @@ pub fn remove_kept(dir: &Path) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::fs;
     use crate::crypto::{encrypt, random_nonce, random_salt};
 
     pub const TEST_KDF: KdfParams = KdfParams {
@@ -279,20 +279,20 @@ pub(crate) mod tests {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join(ENCRYPTED_FILE);
         fs::write(&file, encrypted_file("long password", OLD_JSON.as_bytes())).unwrap();
-        let converted = read_encrypted(&file, "long password").unwrap();
+        let converted = read_encrypted(&file, "long password", &TEST_KDF).unwrap();
         assert_converted(&converted.folders, &converted.notes);
-        assert_eq!(read_encrypted(&file, "another one").unwrap_err().code, Code::WrongPassword);
+        assert_eq!(read_encrypted(&file, "another one", &TEST_KDF).unwrap_err().code, Code::WrongPassword);
     }
 
     #[test]
     fn a_file_that_is_not_an_old_vault_is_damage_and_no_file_is_missing() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join(ENCRYPTED_FILE);
-        assert_eq!(read_encrypted(&file, "pw").unwrap_err().code, Code::Missing);
+        assert_eq!(read_encrypted(&file, "pw", &TEST_KDF).unwrap_err().code, Code::Missing);
         fs::write(&file, vec![0u8; 200]).unwrap();
-        assert_eq!(read_encrypted(&file, "pw").unwrap_err().code, Code::Damaged);
+        assert_eq!(read_encrypted(&file, "pw", &TEST_KDF).unwrap_err().code, Code::Damaged);
         fs::write(&file, b"WNOTES1").unwrap();
-        assert_eq!(read_encrypted(&file, "pw").unwrap_err().code, Code::Damaged);
+        assert_eq!(read_encrypted(&file, "pw", &TEST_KDF).unwrap_err().code, Code::Damaged);
         fs::write(&file, b"{ not json").unwrap();
         assert_eq!(read_plain(&file).unwrap_err().code, Code::Damaged);
     }

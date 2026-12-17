@@ -34,9 +34,9 @@ fn the_handler_the_permissions_the_capabilities_and_the_ui_name_the_same_command
     let registered: BTreeSet<String> = registered
         .into_iter()
         .filter(|name| name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-        .filter(|name| !["library", "quit", "register_capture"].contains(&name.as_str()))
+        .filter(|name| !["library", "close_at_exit", "request_quit", "menu", "register_capture", "stays_home"].contains(&name.as_str()))
         .collect();
-    assert!(registered.len() >= 42, "{registered:?}");
+    assert!(registered.len() >= 43, "{registered:?}");
 
     let build = include_str!("../build.rs");
     let list = build.split("COMMANDS: &[&str] = &[").nth(1).unwrap().split("];").next().unwrap();
@@ -54,4 +54,33 @@ fn the_handler_the_permissions_the_capabilities_and_the_ui_name_the_same_command
     // and every one of the main window's commands is invoked by it.
     let invoked = names_after(include_str!("../../src/core/tauri.ts"), "call(\"");
     assert_eq!(invoked, main, "tauri.ts and the main window's capability disagree");
+}
+
+/// A path the page names is one the person picked in the app's own dialog:
+/// a command that takes one and does not check it would let a page running
+/// someone else's script read or write anywhere.
+#[test]
+fn every_command_that_takes_a_path_from_the_page_checks_it_was_picked() {
+    let commands = include_str!("../src/commands.rs");
+    let mut checked = 0;
+    for command in commands.split("#[tauri::command").skip(1) {
+        let (signature, body) = command.split_once(" {\n").unwrap();
+        if signature.contains("PathBuf") {
+            let body = body.split("\n}\n").next().unwrap();
+            assert!(body.contains("picked.check("), "{signature}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 7);
+    // And the one path that arrives inside a patch of settings.
+    assert!(commands.contains("check_patch(&picked"));
+}
+
+/// A default listener hears what the core sends to the main window too
+/// (records another computer wrote, already decrypted): the capture window,
+/// which only hands its text over, listens to nothing.
+#[test]
+fn the_capture_window_listens_to_no_event() {
+    let capture = include_str!("../capabilities/capture.json");
+    assert!(!capture.contains("event"), "{capture}");
 }

@@ -2,7 +2,6 @@
 //! can be drawn before any password is typed. Never holds a key: only the
 //! data key wrapped in its slots.
 
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -50,7 +49,7 @@ impl Description {
 /// `None`: there is no format-2 description here (no file, not JSON, or
 /// another format).
 pub fn read(dir: &Path) -> Option<Description> {
-    let bytes = fs::read(dir.join(FILE)).ok()?;
+    let bytes = disk::read_file(&dir.join(FILE), disk::MAX_DESCRIPTION).ok()?;
     serde_json::from_slice::<Description>(&bytes)
         .ok()
         .filter(|d| d.format == FORMAT)
@@ -64,6 +63,7 @@ pub fn write(dir: &Path, description: &Description) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn plain() -> Description {
         Description {

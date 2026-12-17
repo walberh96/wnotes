@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::disk;
 use crate::error::{CoreError, Result};
 use crate::model::{BackupEvery, BackupMeta};
 use crate::store::{BLOB_DIR, LOG_DIR};
@@ -49,7 +50,9 @@ fn tree_size(dir: &Path) -> u64 {
 /// Not what a conversion kept, nor a file some write left half made.
 fn copy_vault(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
-    fs::copy(from.join(vault_json::FILE), to.join(vault_json::FILE))?;
+    // Read as the app reads it: never through a link to some other file.
+    let description = disk::read_file(&from.join(vault_json::FILE), disk::MAX_DESCRIPTION)?;
+    fs::write(to.join(vault_json::FILE), description)?;
     for folder in [LOG_DIR, BLOB_DIR] {
         let items = match fs::read_dir(from.join(folder)) {
             Ok(items) => items,
@@ -187,6 +190,31 @@ pub fn restore(root: &Path, backup: &BackupMeta, target: &Path, now: i64) -> Res
     }
     fs::rename(&arriving, target).map_err(&io)?;
     Ok(replaced)
+}
+
+/// Removes the copies of a vault made while it had no password: its backups
+/// of then, and what a restore set aside beside it. They are clear text, and
+/// must not outlive the moment the vault gets a password. Says whether any
+/// backup went.
+pub fn drop_clear_copies(root: &Path, vault: &str, vault_dir: &Path) -> Result<bool> {
+    let io = CoreError::io("remove the copies made before the password");
+    let clear = |dir: &Path| vault_json::read(dir).is_some_and(|d| d.id == vault && !d.protected);
+    let mut dropped = false;
+    for backup in list(root).iter().filter(|b| b.vault == vault) {
+        let dir = root.join(&backup.vault).join(backup.at.to_string());
+        if clear(&dir) {
+            fs::remove_dir_all(&dir).map_err(&io)?;
+            dropped = true;
+        }
+    }
+    let name = vault_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    for item in vault_dir.parent().and_then(|parent| fs::read_dir(parent).ok()).into_iter().flatten().flatten() {
+        let beside = item.file_name().to_string_lossy().into_owned();
+        if beside.starts_with(&format!("{name}.")) && is_set_aside(&beside) && clear(&item.path()) {
+            fs::remove_dir_all(item.path()).map_err(&io)?;
+        }
+    }
+    Ok(dropped)
 }
 
 /// A folder a restore left beside a vault: not a vault to list.

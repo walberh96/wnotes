@@ -54,6 +54,7 @@
     "allow-install-update",
     "allow-notify",
     "allow-open-external",
-    "allow-set-content-protected"
+    "allow-set-content-protected",
+    "allow-quit"
   ]
 }

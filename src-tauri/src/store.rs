@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use crate::clocks::Marks;
 use crate::crypto::{self, Key};
 use crate::disk::{self, with_suffix};
 use crate::error::{Code, CoreError, Result};
@@ -21,8 +22,9 @@ use crate::fold::{
 };
 use crate::log::{self, Frame, Tail};
 use crate::model::{
-    new_id, Attachment, Changes, Folder, Note, VaultSettings, VaultState, VersionMeta,
+    new_id, Attachment, Changes, Folder, Note, Saved, VaultSettings, VaultState, VersionMeta,
 };
+use crate::vault_json::{self, Description};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a note stays in the trash before the core purges it.
@@ -32,6 +34,8 @@ pub const HISTORY_MS: i64 = 30 * DAY_MS;
 /// Compacting keeps one revision of a note per this much time.
 pub const THIN_MS: i64 = 10 * 60 * 1000;
 pub const MAX_BLOB: usize = 50 * 1024 * 1024;
+/// An attachment's file: its bytes, and when sealed its nonce and tag.
+const STORED_BLOB: u64 = (MAX_BLOB + crypto::NONCE_LEN + crypto::TAG_LEN) as u64;
 /// How long an attachment no note refers to is kept.
 pub const UNUSED_BLOB_MS: i64 = 30 * DAY_MS;
 /// A session compacts its log once it has written this much over its own
@@ -64,10 +68,12 @@ pub struct Store {
     index: Index,
     /// The highest clock seen in any log.
     clock: u64,
-    /// This computer's log as this store left it: how many frames, and how
-    /// many bytes. A file of another length is no longer the one it left.
+    /// This computer's log as this store left it: how many frames, how many
+    /// bytes, and the epoch its header names. A file of another length is no
+    /// longer the one it left.
     own_frames: u64,
     own_len: u64,
+    own_epoch: String,
     /// Bytes this session wrote over revisions of its own: roughly what the
     /// log holds that nothing needs. Past `compact_after` the log is compacted.
     stale: u64,
@@ -75,6 +81,20 @@ pub struct Store {
     /// Each other computer's log as last read: its size and time, to tell
     /// when there is something new in it.
     seen: HashMap<String, (u64, Option<SystemTime>)>,
+    /// The vault's description as this store last saw it. Another computer
+    /// may rewrite it while the vault is open here.
+    described: Option<Description>,
+}
+
+/// What became of the vault's description since this store last looked.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Redescribed {
+    No,
+    /// Its name, color or icon: the session goes on.
+    Harmlessly(Description),
+    /// Its protection, its id or its slots: this session's key, or its lack
+    /// of one, is no longer the vault's. Nothing more may be written.
+    Wrongly,
 }
 
 /// The attachments a note's body refers to: the id after each `wn-blob:`.
@@ -108,6 +128,12 @@ fn check_id(id: &str) -> Result<()> {
         return Err(CoreError::invalid("That record has no usable id."));
     }
     Ok(())
+}
+
+/// A revision as the page names it, `<clock>-<device>`, back into its stamp.
+fn stamp_of(rev: &str) -> Option<(u64, String)> {
+    let (clock, device) = rev.split_once('-')?;
+    Some((clock.parse().ok()?, device.to_string()))
 }
 
 fn value<T: Serialize>(record: &T) -> Result<Value> {
@@ -146,6 +172,12 @@ impl Store {
         device: Device,
         now: i64,
     ) -> Result<Self> {
+        for folder in [LOG_DIR, BLOB_DIR] {
+            // A link in its place would have the vault read and written somewhere else.
+            if fs::symlink_metadata(dir.join(folder)).is_ok_and(|found| !found.is_dir()) {
+                return Err(CoreError::damaged("A folder of this vault was replaced by something that is not a folder."));
+            }
+        }
         settle(dir, key.is_some())?;
         let mut store = Self {
             dir: dir.to_path_buf(),
@@ -157,9 +189,11 @@ impl Store {
             clock: 0,
             own_frames: 0,
             own_len: 0,
+            own_epoch: String::new(),
             stale: 0,
             compact_after: COMPACT_AFTER,
             seen: HashMap::new(),
+            described: vault_json::read(dir),
         };
         for path in files_in(&dir.join(LOG_DIR))? {
             let Some(writer) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -169,14 +203,15 @@ impl Store {
                 continue;
             }
             let stamp = file_stamp(&path);
-            let bytes = fs::read(&path).map_err(CoreError::io("read the vault's log"))?;
+            let bytes = disk::read_file(&path, disk::MAX_LOG).map_err(CoreError::io("read the vault's log"))?;
             let own = writer == store.device.id;
             let read = log::read(&bytes, store.key.as_ref(), vault, writer);
-            // A vault without a password holds only plain JSON. A whole frame
-            // that is not means its description was swapped for one that says
-            // "no password": opening it would show an empty vault and write
-            // the next notes in clear text.
-            if store.key.is_none() && read.as_ref().is_some_and(|r| r.tail == Tail::Unreadable) {
+            // A vault without a password holds only plain JSON. A frame that
+            // is not, or a log that names another vault, means its description
+            // was swapped for one that says "no password": opening it would
+            // show an empty vault and write the next notes in clear text.
+            let sealed = read.as_ref().is_some_and(|r| r.tail == Tail::Unreadable);
+            if store.key.is_none() && (sealed || log::headed_elsewhere(&bytes, vault)) {
                 return Err(disagreement());
             }
             if !own {
@@ -196,6 +231,7 @@ impl Store {
                 mend(&path, &bytes, &read, now)?;
                 store.own_frames = read.frames.len() as u64;
                 store.own_len = read.good as u64;
+                store.own_epoch = read.epoch.clone();
             }
             store.revs.extend(read.frames.into_iter().map(|frame| Rev {
                 device: writer.to_string(),
@@ -230,8 +266,68 @@ impl Store {
         self.key.is_some()
     }
 
+    /// Whether `now`, the description on disk, is still the one this session
+    /// was opened under: the same vault, protected the same way by the same slots.
+    fn stands(&self, now: &Description) -> bool {
+        match &self.described {
+            Some(was) => (&was.id, was.protected, &was.kdf, &was.slots) == (&now.id, now.protected, &now.kdf, &now.slots),
+            // Opened before it had a description (a conversion writes it last).
+            None => now.id == self.vault && now.protected == self.key.is_some(),
+        }
+    }
+
+    /// Looks at the description again, and takes a harmless change as seen.
+    /// No description (it is being replaced, or has not arrived) is no change.
+    pub fn redescribed(&mut self) -> Redescribed {
+        match vault_json::read(&self.dir) {
+            Some(now) if !self.stands(&now) => Redescribed::Wrongly,
+            Some(now) if self.described.as_ref() != Some(&now) => {
+                self.described = Some(now.clone());
+                Redescribed::Harmlessly(now)
+            }
+            _ => Redescribed::No,
+        }
+    }
+
+    /// The description as it is now is this session's: whoever opened the
+    /// store just wrote it themselves (a new password, a conversion's last step).
+    pub fn describe_again(&mut self) {
+        self.described = vault_json::read(&self.dir);
+    }
+
     pub fn state(&self) -> VaultState {
         fold::fold(&self.revs, &self.index)
+    }
+
+    /// The highest clock each log holds now.
+    pub fn marks(&self) -> Marks {
+        let mut marks = Marks::new();
+        for rev in &self.revs {
+            let mark = marks.entry(rev.device.clone()).or_default();
+            *mark = (*mark).max(rev.frame.clock);
+        }
+        marks
+    }
+
+    /// What to tell the person of each log that ends lower than `seen`, the
+    /// marks this computer kept, or that is gone. The vault opens all the
+    /// same, on what is there: they are told, not locked out of their notes.
+    pub fn cut_back_since(&self, seen: &Marks) -> Vec<String> {
+        let now = self.marks();
+        seen.iter()
+            .filter(|(device, clock)| now.get(*device).map_or(true, |mark| mark < *clock))
+            .map(|(device, _)| self.cut_back(device, !now.contains_key(device)))
+            .collect()
+    }
+
+    fn cut_back(&self, device: &str, gone: bool) -> String {
+        let who = if device == self.device.id {
+            "this computer".to_string()
+        } else {
+            format!("the computer \u{201c}{}\u{201d}", device_name(&self.revs, &self.index, device))
+        };
+        let what = if gone { "is no longer in its folder" } else { "ends earlier than it did when this computer last read it" };
+        format!("What {who} wrote to this vault {what}: changes may be missing. If you did not put an older copy there yourself, restore a backup.")
     }
 
     fn log_path(&self, device: &str) -> PathBuf {
@@ -251,7 +347,18 @@ impl Store {
     /// A record that was purged stays gone, and one that did not change
     /// writes nothing.
     fn write(&mut self, now: i64, records: Vec<(&str, String, Value)>) -> Result<()> {
-        self.write_now(now, records)?;
+        self.write_from(now, records, &HashMap::new())
+    }
+
+    /// `write`, where `from` names the revision some of the records were
+    /// edited from: the page's, which may no longer be the highest.
+    fn write_from(
+        &mut self,
+        now: i64,
+        records: Vec<(&str, String, Value)>,
+        from: &HashMap<RecordKey, (u64, String)>,
+    ) -> Result<()> {
+        self.write_now(now, records, from)?;
         if self.stale >= self.compact_after.max(self.own_len / 2) {
             // The save is already on disk: a compaction that fails leaves the
             // log as it was, and is tried again when the vault closes.
@@ -260,7 +367,12 @@ impl Store {
         Ok(())
     }
 
-    fn write_now(&mut self, now: i64, records: Vec<(&str, String, Value)>) -> Result<()> {
+    fn write_now(
+        &mut self,
+        now: i64,
+        records: Vec<(&str, String, Value)>,
+        from: &HashMap<RecordKey, (u64, String)>,
+    ) -> Result<()> {
         let mut frames: Vec<Frame> = vec![];
         let mut pending: HashMap<RecordKey, usize> = HashMap::new();
         for (kind, id, data) in records {
@@ -288,7 +400,10 @@ impl Store {
             if head.is_some_and(|h| h.frame.data == frame.data) {
                 continue;
             }
-            frame.base = head.map(|h| (h.frame.clock, h.device.clone()));
+            // Made from what the page says it was made from: when that is no
+            // longer the highest revision, the one it did not see stays
+            // beside it as a conflict copy instead of being written over.
+            frame.base = from.get(&record).cloned().or_else(|| head.map(|h| (h.frame.clock, h.device.clone())));
             pending.insert(record, frames.len());
             frames.push(frame);
         }
@@ -331,15 +446,23 @@ impl Store {
         if !self.log_is_ours() {
             return Err(changed_on_disk());
         }
-        let mut bytes = if self.own_len == 0 {
-            log::header(&self.vault, &me)
-        } else {
-            vec![]
-        };
+        // Another computer gave the vault a password, or took it away, or
+        // changed its key: what this session would write is no longer right.
+        if vault_json::read(&self.dir).is_some_and(|now| !self.stands(&now)) {
+            return Err(CoreError::new(
+                Code::Io,
+                "The vault's password or protection was changed on another computer while it was open here. Close the vault and open it again.",
+            ));
+        }
+        let mut bytes = vec![];
+        if self.own_len == 0 {
+            self.own_epoch = log::new_epoch();
+            bytes = log::header_in(&self.vault, &me, &self.own_epoch);
+        }
         let mut stale = 0;
         for (n, frame) in frames.iter().enumerate() {
             let index = self.own_frames + n as u64;
-            let encoded = log::encode(self.key.as_ref(), &self.vault, &me, index, frame)?;
+            let encoded = log::encode_in(self.key.as_ref(), &self.vault, &me, &self.own_epoch, index, frame)?;
             if frame.base.as_ref().is_some_and(|(_, device)| *device == me) {
                 stale += encoded.len() as u64;
             }
@@ -379,12 +502,40 @@ impl Store {
     }
 
     pub fn put_notes(&mut self, now: i64, notes: &[Note]) -> Result<()> {
-        let mut records = vec![];
-        for note in notes {
+        self.put_edits(now, notes.iter().map(|note| (note, None))).map(|_| ())
+    }
+
+    /// Saves notes, each with the revision the page edited it from (none:
+    /// the note as it is now). Answers with the revision each now stands at
+    /// and the conflict copies the save made.
+    pub fn put_edits<'a>(
+        &mut self,
+        now: i64,
+        edits: impl IntoIterator<Item = (&'a Note, Option<&'a str>)>,
+    ) -> Result<Saved> {
+        let (mut records, mut from, mut ids) = (vec![], HashMap::new(), vec![]);
+        for (note, rev) in edits {
             check_id(&note.id)?;
+            if let Some(rev) = rev {
+                let stamp = stamp_of(rev)
+                    .ok_or_else(|| CoreError::invalid("That note's revision is not one a vault gives."))?;
+                from.insert(key(NOTE, &note.id), stamp);
+            }
             records.push((NOTE, note.id.clone(), value(note)?));
+            ids.push(note.id.as_str());
         }
-        self.write(now, records)
+        let copies = |store: &Self| -> Vec<Note> {
+            let of = |id: &&str| conflict_copies(&revisions_of(&store.revs, id), &store.index);
+            ids.iter().flat_map(of).collect()
+        };
+        let before: HashSet<String> = copies(self).into_iter().map(|copy| copy.id).collect();
+        self.write_from(now, records, &from)?;
+        let conflicts = copies(self).into_iter().filter(|copy| !before.contains(&copy.id)).collect();
+        let head = |id: &&str| Some((id.to_string(), self.revs[*self.index.heads.get(&key(NOTE, id))?].name()));
+        Ok(Saved {
+            revs: ids.iter().filter_map(head).collect(),
+            conflicts,
+        })
     }
 
     pub fn put_folders(&mut self, now: i64, folders: &[Folder]) -> Result<()> {
@@ -439,7 +590,7 @@ impl Store {
             .filter_map(|rev| {
                 let old = note_of(rev)?;
                 Some(VersionMeta {
-                    rev: format!("{}-{}", rev.frame.clock, rev.device),
+                    rev: rev.name(),
                     at: rev.frame.t,
                     device: device_name(&self.revs, &self.index, &rev.device),
                     title: old.title,
@@ -454,11 +605,10 @@ impl Store {
         if self.index.purged.contains(&key(NOTE, note)) {
             return Err(gone());
         }
-        let (clock, device) = rev.split_once('-').ok_or_else(gone)?;
-        let clock: u64 = clock.parse().map_err(|_| gone())?;
+        let (clock, device) = stamp_of(rev).ok_or_else(gone)?;
         revisions_of(&self.revs, note)
             .into_iter()
-            .find(|r| r.stamp() == (clock, device))
+            .find(|r| r.stamp() == (clock, device.as_str()))
             .and_then(note_of)
             .ok_or_else(gone)
     }
@@ -504,7 +654,7 @@ impl Store {
         let at = *self.index.heads.get(&key(BLOB, id)).ok_or_else(missing)?;
         let attachment: Attachment =
             serde_json::from_value(self.revs[at].frame.data.clone()).map_err(|_| missing())?;
-        let stored = fs::read(self.blob_path(id)?).map_err(|e| match e.kind() {
+        let stored = disk::read_file(&self.blob_path(id)?, STORED_BLOB).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
                 CoreError::missing("The attachment's file is not in the vault's folder.")
             }
@@ -529,6 +679,7 @@ impl Store {
         }
         let suffix = if key.is_some() { NEXT_SEALED } else { NEXT_PLAIN };
         let io = CoreError::io("rewrite the vault");
+        let mut own_epoch = self.own_epoch.clone();
 
         // Each log is read again from the disk, not taken from memory:
         // another computer may have written to its own since this one read it.
@@ -539,13 +690,17 @@ impl Store {
             if extension(&path) != Some(log::EXTENSION) {
                 continue;
             }
-            let old = fs::read(&path).map_err(&io)?;
+            let old = disk::read_file(&path, disk::MAX_LOG).map_err(&io)?;
             let Some(read) = log::read(&old, self.key.as_ref(), &self.vault, device) else {
                 continue;
             };
-            let mut bytes = log::header(&self.vault, device);
+            let epoch = log::new_epoch();
+            let mut bytes = log::header_in(&self.vault, device, &epoch);
             for (n, frame) in read.frames.iter().enumerate() {
-                bytes.extend(log::encode(key.as_ref(), &self.vault, device, n as u64, frame)?);
+                bytes.extend(log::encode_in(key.as_ref(), &self.vault, device, &epoch, n as u64, frame)?);
+            }
+            if device == self.device.id {
+                own_epoch = epoch;
             }
             disk::write_atomic(&with_suffix(&path, suffix), &bytes).map_err(&io)?;
         }
@@ -557,7 +712,7 @@ impl Store {
             if uuid::Uuid::parse_str(id).is_err() {
                 continue;
             }
-            let stored = fs::read(&path).map_err(&io)?;
+            let stored = disk::read_file(&path, STORED_BLOB).map_err(&io)?;
             let plain = match &self.key {
                 // A blob that does not open now would not open later either.
                 Some(old) => match crypto::open(old, id.as_bytes(), &stored) {
@@ -586,7 +741,9 @@ impl Store {
             }
         }
         self.key = key;
+        self.own_epoch = own_epoch;
         self.own_len = fs::metadata(self.log_path(&self.device.id)).map(|m| m.len()).unwrap_or(0);
+        self.describe_again();
         Ok(())
     }
 
@@ -673,7 +830,7 @@ impl Store {
                 .filter(|id| !referred.contains(id.as_str()))
                 .map(|id| (PURGE, id, json!({ "of": BLOB })))
                 .collect();
-            self.write_now(now, unused)?;
+            self.write_now(now, unused, &HashMap::new())?;
         }
         let io = CoreError::io("remove an unused attachment");
         for (_, id) in self.index.purged.iter().filter(|(kind, _)| kind == BLOB) {
@@ -738,12 +895,14 @@ impl Store {
             });
         }
 
-        let mut bytes = log::header(&self.vault, &me);
+        let epoch = log::new_epoch();
+        let mut bytes = log::header_in(&self.vault, &me, &epoch);
         for (n, frame) in frames.iter().enumerate() {
-            bytes.extend(log::encode(self.key.as_ref(), &self.vault, &me, n as u64, frame)?);
+            bytes.extend(log::encode_in(self.key.as_ref(), &self.vault, &me, &epoch, n as u64, frame)?);
         }
         disk::write_atomic(&self.log_path(&me), &bytes).map_err(CoreError::io("tidy the vault's log"))?;
 
+        self.own_epoch = epoch;
         self.own_len = bytes.len() as u64;
         self.own_frames = frames.len() as u64;
         self.revs.retain(|rev| rev.device != me);
@@ -773,6 +932,7 @@ impl Store {
     pub fn refresh(&mut self) -> Result<Changes> {
         let before = self.state();
         let mut changed = false;
+        let mut warnings = vec![];
         for path in files_in(&self.dir.join(LOG_DIR))? {
             let Some(writer) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
@@ -784,7 +944,7 @@ impl Store {
             if self.seen.get(writer) == Some(&stamp) {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else {
+            let Ok(bytes) = disk::read_file(&path, disk::MAX_LOG) else {
                 continue;
             };
             let Some(read) = log::read(&bytes, self.key.as_ref(), &self.vault, writer) else {
@@ -804,6 +964,11 @@ impl Store {
                 continue;
             }
             let writer = writer.to_string();
+            let top = |frames: &mut dyn Iterator<Item = &Frame>| frames.map(|f| f.clock).max();
+            // A compaction keeps a log's last clock: one that ends lower was cut back.
+            if top(&mut read.frames.iter()) < top(&mut known.into_iter()) {
+                warnings.push(self.cut_back(&writer, false));
+            }
             self.revs.retain(|rev| rev.device != writer);
             self.revs.extend(read.frames.into_iter().map(|frame| Rev {
                 device: writer.clone(),
@@ -815,7 +980,10 @@ impl Store {
             return Ok(Changes::default());
         }
         self.reindex();
-        Ok(Changes::between(&before, &self.state()))
+        Ok(Changes {
+            warnings,
+            ..Changes::between(&before, &self.state())
+        })
     }
 }
 
@@ -963,14 +1131,14 @@ pub(crate) mod tests {
         let d = tempfile::tempdir().unwrap();
         open(d.path(), &plain, A, 0).put_notes(1, &[note("n", "Mendoza meeting")]).unwrap();
         let raw = log_bytes(d.path(), A);
-        assert!(raw.starts_with(format!("WNLOG2 {VAULT} {A}\n").as_bytes()));
+        assert!(raw.starts_with(format!("WNLOG2 {VAULT} {A} ").as_bytes()));
         assert!(contains(&raw, br#""title":"Mendoza meeting""#));
         assert!(contains(&raw, br#""kind":"note""#));
 
         let d = tempfile::tempdir().unwrap();
         open(d.path(), &sealed, A, 0).put_notes(1, &[note("n", "Mendoza meeting")]).unwrap();
         let raw = log_bytes(d.path(), A);
-        assert!(raw.starts_with(format!("WNLOG2 {VAULT} {A}\n").as_bytes()));
+        assert!(raw.starts_with(format!("WNLOG2 {VAULT} {A} ").as_bytes()));
         assert!(!contains(&raw, b"Mendoza"));
         assert!(!contains(&raw, b"body of"));
         assert!(!contains(&raw, b"title"));
@@ -1550,9 +1718,11 @@ pub(crate) mod tests {
                 store.put_notes(minute * MIN, &[saved]).unwrap();
                 largest = largest.max(store.own_len);
             }
-            // 360 revisions of some 500 bytes were written (180 KB); neither
-            // the file nor the memory ever held them all.
-            assert!(largest < 60_000, "the log reached {largest} bytes");
+            // 360 revisions of some 500 bytes were written (180 KB, and twice
+            // that sealed, where each is padded to a kilobyte); neither the
+            // file nor the memory ever held them all.
+            let most = if key.is_some() { 120_000 } else { 60_000 };
+            assert!(largest < most, "the log reached {largest} bytes");
             assert_eq!(store.own_len, log_bytes(d.path(), A).len() as u64);
             assert!(store.revs.len() < 100, "{} revisions in memory", store.revs.len());
             assert!(store.state().notes[0].body.ends_with("minute 359"));
@@ -1731,7 +1901,9 @@ pub(crate) mod tests {
             b.put_notes(6, &[note("n2", "two, revised again")]).unwrap();
             assert_eq!(a.refresh().unwrap().notes.len(), 1);
             b.close(7).unwrap();
-            assert!(log_bytes(d.path(), B).len() < whole.len() + 400);
+            // One revision more, not two; sealed, each is padded to a kilobyte.
+            let one = 400 + if key.is_some() { log::BUCKET } else { 0 };
+            assert!(log_bytes(d.path(), B).len() < whole.len() + one);
             assert!(a.refresh().unwrap().is_empty());
             // Only the first of its older revisions is history now.
             assert_eq!(a.versions("n2").len(), 1);
@@ -1746,5 +1918,164 @@ pub(crate) mod tests {
         assert_eq!(store.put_notes(1, &[note("", "no id")]).unwrap_err().code, Code::Invalid);
         assert_eq!(store.put_notes(1, &[note("a\nb", "odd id")]).unwrap_err().code, Code::Invalid);
         assert!(!d.path().join(LOG_DIR).exists());
+    }
+
+    #[test]
+    fn a_description_rewritten_elsewhere_is_harmless_or_ends_the_session() {
+        use crate::vault_json::{self, Description};
+        let d = tempfile::tempdir().unwrap();
+        let mut description = Description {
+            format: vault_json::FORMAT,
+            id: VAULT.into(),
+            name: "Work".into(),
+            color: Default::default(),
+            icon: None,
+            created: 0,
+            protected: false,
+            kdf: None,
+            slots: None,
+        };
+        vault_json::write(d.path(), &description).unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        assert_eq!(store.redescribed(), Redescribed::No);
+
+        // Another computer renames the vault: told once, and saving goes on.
+        description.name = "Office".into();
+        vault_json::write(d.path(), &description).unwrap();
+        assert_eq!(store.redescribed(), Redescribed::Harmlessly(description.clone()));
+        assert_eq!(store.redescribed(), Redescribed::No);
+        store.put_notes(1, &[note("n1", "one")]).unwrap();
+
+        // It gives the vault a password: this session, which has no key, is over.
+        description.protected = true;
+        vault_json::write(d.path(), &description).unwrap();
+        assert_eq!(store.redescribed(), Redescribed::Wrongly);
+        assert_eq!(store.redescribed(), Redescribed::Wrongly);
+        assert_eq!(store.put_notes(2, &[note("n2", "two")]).unwrap_err().code, Code::Io);
+        // And so is one opened as another vault than the folder now holds.
+        description.protected = false;
+        description.id = "another vault".into();
+        vault_json::write(d.path(), &description).unwrap();
+        assert_eq!(store.redescribed(), Redescribed::Wrongly);
+        // A description that is not there for a moment is no verdict.
+        fs::remove_file(d.path().join(vault_json::FILE)).unwrap();
+        assert_eq!(store.redescribed(), Redescribed::No);
+    }
+
+    /// Where each frame of a log's bytes ends.
+    fn frame_ends(bytes: &[u8]) -> Vec<usize> {
+        let mut at = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
+        let mut ends = vec![];
+        while at + 4 <= bytes.len() {
+            at += 4 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            ends.push(at);
+        }
+        ends
+    }
+
+    #[test]
+    fn frames_from_before_a_compaction_do_not_read_in_the_log_it_left() {
+        let key = Some(random_key());
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(LOG_DIR).join(format!("{A}.wnl"));
+        let mut store = open(d.path(), &key, A, 0);
+        store.put_notes(1, &[note("n", "as first written")]).unwrap();
+        store.put_notes(2, &[note("n", "with the mistake")]).unwrap();
+        store.put_notes(3, &[note("n", "corrected")]).unwrap();
+        store.put_notes(4, &[note("m", "written after the correction")]).unwrap();
+        let before = log_bytes(d.path(), A);
+        store.close(5).unwrap();
+        let after = log_bytes(d.path(), A);
+        let (old, new) = (frame_ends(&before), frame_ends(&after));
+        assert_eq!((old.len(), new.len()), (5, 4));
+
+        // The new file, with the frame at its third place taken from the old one.
+        let mut spliced = after[..new[1]].to_vec();
+        spliced.extend_from_slice(&before[old[1]..old[2]]);
+        spliced.extend_from_slice(&after[new[2]..new[3]]);
+        fs::write(&path, &spliced).unwrap();
+        let state = open(d.path(), &key, A, 6).state();
+        assert!(!titles(&state).contains(&"with the mistake".to_string()), "{:?}", titles(&state));
+    }
+
+    #[test]
+    fn a_log_cut_back_while_the_vault_is_open_is_merged_with_a_warning() {
+        let key = Some(random_key());
+        let d = tempfile::tempdir().unwrap();
+        let mut b = open(d.path(), &key, B, 0);
+        b.put_notes(1, &[note("n1", "one")]).unwrap();
+        let early = log_bytes(d.path(), B);
+        b.put_notes(2, &[note("n2", "two")]).unwrap();
+        let mut a = open(d.path(), &key, A, 3);
+        assert_eq!(a.marks().get(B), Some(&3));
+
+        fs::write(d.path().join(LOG_DIR).join(format!("{B}.wnl")), &early).unwrap();
+        let changes = a.refresh().unwrap();
+        assert_eq!(changes.purged_notes, vec!["n2"]);
+        assert_eq!(changes.warnings.len(), 1);
+        assert!(changes.warnings[0].contains(&format!("Computer {B}")), "{}", changes.warnings[0]);
+        // B's own compaction, which keeps its last clock, is no such thing.
+        let mut b = open(d.path(), &key, B, 4);
+        for (now, title) in [(5, "three"), (6, "four"), (7, "five")] {
+            b.put_notes(now, &[note("n1", title)]).unwrap();
+        }
+        assert!(a.refresh().unwrap().warnings.is_empty());
+        b.close(8).unwrap();
+        assert!(a.refresh().unwrap().warnings.is_empty());
+    }
+
+    #[test]
+    fn a_save_made_from_a_revision_written_over_since_keeps_both() {
+        let saved_from = |merge_first: bool, stale: bool| -> (Vec<String>, Saved) {
+            let key = Some(random_key());
+            let d = tempfile::tempdir().unwrap();
+            let mut a = open(d.path(), &key, A, 0);
+            a.put_notes(1, &[note("n", "draft")]).unwrap();
+            // The page on A shows the draft, at this revision, and the person starts typing.
+            let shown = a.state().revs["n"].clone();
+            let mut b = open(d.path(), &key, B, 2);
+            b.put_notes(2, &[note("n", "edited on B")]).unwrap();
+            if merge_first {
+                // B's log arrives, and is merged, before A's page saves.
+                a.refresh().unwrap();
+            }
+            let from = if stale { shown } else { a.state().revs["n"].clone() };
+            let edit = note("n", "edited on A");
+            let saved = a.put_edits(3, [(&edit, Some(from.as_str()))]).unwrap();
+            a.refresh().unwrap();
+            (titles(&a.state()), saved)
+        };
+
+        // Typed from the draft and saved after B's edit was merged: B's edit is not written over.
+        let (state, saved) = saved_from(true, true);
+        assert_eq!(state, vec!["edited on A", "edited on B (conflict)"]);
+        assert_eq!(saved.conflicts.len(), 1);
+        assert_eq!(saved.conflicts[0].title, "edited on B (conflict)");
+        assert!(saved.revs["n"].ends_with(&format!("-{A}")), "{}", saved.revs["n"]);
+
+        // The person saw B's edit and typed over it: no copy.
+        let (state, saved) = saved_from(true, false);
+        assert_eq!(state, vec!["edited on A"]);
+        assert!(saved.conflicts.is_empty());
+
+        // B's log arrives after the save: the copy is made by the merge, as before.
+        let (state, saved) = saved_from(false, true);
+        assert_eq!(state.len(), 2);
+        assert!(saved.conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_save_without_a_revision_is_made_from_the_note_as_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        let first = note("n", "one");
+        let saved = store.put_edits(1, [(&first, None)]).unwrap();
+        assert_eq!(saved.revs["n"], store.state().revs["n"]);
+        // Saved again unchanged: nothing is written, and the revision is the same.
+        assert_eq!(store.put_edits(2, [(&first, None)]).unwrap(), saved);
+        let second = note("n", "two");
+        let err = store.put_edits(3, [(&second, Some("not a revision"))]).unwrap_err();
+        assert_eq!(err.code, Code::Invalid);
+        assert_eq!(titles(&store.state()), vec!["one"]);
     }
 }

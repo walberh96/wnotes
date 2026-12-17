@@ -3,6 +3,7 @@
 //!
 //! The key never leaves the core for the WebView.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::error::{Code, CoreError, Result};
@@ -18,13 +19,20 @@ pub fn backoff_seconds(failed_attempts: u32) -> u64 {
     (1u64 << shift).min(30)
 }
 
-/// One vault open at a time. The backoff is global, so switching vaults, or
-/// from the password to the recovery key, does not reset it.
+/// One vault open at a time. The backoff is each vault's own: switching to
+/// its recovery key does not reset it, and neither does opening another
+/// vault, whose password the person guessing may well know.
 #[derive(Default)]
 pub struct Session {
     open: Option<Store>,
+    /// The count and the wait of what was last tried (`tried`).
     pub failed_attempts: u32,
     pub locked_until: Option<Instant>,
+    /// What those two are about: a vault's id, or a shared file. Empty
+    /// until something is tried.
+    tried: String,
+    /// Everything else's count and wait.
+    others: HashMap<String, (u32, Option<Instant>)>,
 }
 
 impl Session {
@@ -95,10 +103,39 @@ impl Session {
             Some(Instant::now() + Duration::from_secs(backoff_seconds(self.failed_attempts)));
     }
 
-    /// Runs a check of a password or a recovery key behind the backoff:
-    /// refused during a lockout (before any key is derived), a wrong one
-    /// counts as a failure, and a right one resets the count.
-    pub fn guarded<T>(&mut self, check: impl FnOnce() -> Result<T>) -> Result<T> {
+    /// Whether this session has a count for `what`, even of zero.
+    pub fn knows(&self, what: &str) -> bool {
+        self.tried == what || self.others.contains_key(what)
+    }
+
+    /// Takes up `what`'s count as it was kept from before the app started:
+    /// `failed` wrong answers, and `wait_ms` still to wait.
+    pub fn recall(&mut self, what: &str, failed: u32, wait_ms: u64) {
+        let until = (wait_ms > 0).then(|| Instant::now() + Duration::from_millis(wait_ms));
+        self.others.insert(what.to_string(), (failed, until));
+    }
+
+    /// Makes `what` the one the count and the wait are about.
+    fn turn_to(&mut self, what: &str) {
+        if self.tried == what {
+            return;
+        }
+        // Nothing was tried yet: the count as it stands is the first one's.
+        if !self.tried.is_empty() {
+            self.others.insert(std::mem::take(&mut self.tried), (self.failed_attempts, self.locked_until));
+            (self.failed_attempts, self.locked_until) = (0, None);
+        }
+        if let Some(kept) = self.others.remove(what) {
+            (self.failed_attempts, self.locked_until) = kept;
+        }
+        self.tried = what.to_string();
+    }
+
+    /// Runs a check of a password or a recovery key of `what` behind its
+    /// backoff: refused during a lockout (before any key is derived), a wrong
+    /// one counts as a failure, and a right one resets the count.
+    pub fn guarded<T>(&mut self, what: &str, check: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.turn_to(what);
         self.check_lockout()?;
         let result = check();
         match &result {
@@ -154,11 +191,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut s = Session::default();
         let wrong = || Err::<(), _>(CoreError::new(Code::WrongPassword, "Wrong password."));
-        assert_eq!(s.guarded(wrong).unwrap_err().code, Code::WrongPassword);
+        assert_eq!(s.guarded("v", wrong).unwrap_err().code, Code::WrongPassword);
         assert_eq!(s.failed_attempts, 1);
 
         // During the lockout nothing is even tried.
-        let refused = s.guarded(|| -> Result<()> { panic!("must not run") }).unwrap_err();
+        let refused = s.guarded("v", || -> Result<()> { panic!("must not run") }).unwrap_err();
         assert_eq!(refused.code, Code::TooManyAttempts);
         assert_eq!(refused.wait, Some(1));
 
@@ -169,10 +206,10 @@ mod tests {
 
         // Nor does a failure that is not a wrong answer count as one.
         s.locked_until = None;
-        assert!(s.guarded(|| Err::<(), _>(CoreError::damaged("x"))).is_err());
+        assert!(s.guarded("v", || Err::<(), _>(CoreError::damaged("x"))).is_err());
         assert_eq!(s.failed_attempts, 1);
 
-        s.guarded(|| Ok(())).unwrap();
+        s.guarded("v", || Ok(())).unwrap();
         assert_eq!(s.failed_attempts, 0);
         assert!(s.check_lockout().is_ok());
     }

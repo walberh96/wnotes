@@ -31,6 +31,11 @@ impl Rev {
     pub fn stamp(&self) -> (u64, &str) {
         (self.frame.clock, self.device.as_str())
     }
+
+    /// The stamp as the page is given it, and gives it back.
+    pub fn name(&self) -> String {
+        format!("{}-{}", self.frame.clock, self.device)
+    }
 }
 
 /// A record's kind and id.
@@ -143,7 +148,10 @@ pub fn fold(revs: &[Rev], index: &Index) -> VaultState {
         let rev = &revs[at];
         let data = rev.frame.data.clone();
         match kind.as_str() {
-            NOTE => state.notes.extend(note_of(rev)),
+            NOTE => {
+                state.notes.extend(note_of(rev));
+                state.revs.insert(id.clone(), rev.name());
+            }
             FOLDER => state.folders.extend(
                 serde_json::from_value(data).ok().map(|f| Folder { id: id.clone(), ..f }),
             ),

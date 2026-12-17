@@ -1,4 +1,5 @@
-//! Watching a vault's `log/` folder for what other computers write to it.
+//! Watching a vault's folder and its `log/` for what other computers write
+//! to them: their logs, and the vault's description.
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -18,9 +19,9 @@ pub struct Watching {
     _watcher: notify::RecommendedWatcher,
 }
 
-/// Calls `changed` after something in `dir` changed and `quiet` then passed
-/// without another change.
-pub fn watch(dir: &Path, quiet: Duration, changed: impl Fn() + Send + 'static) -> Result<Watching> {
+/// Calls `changed` after something in one of `dirs` changed and `quiet` then
+/// passed without another change.
+pub fn watch(dirs: &[&Path], quiet: Duration, changed: impl Fn() + Send + 'static) -> Result<Watching> {
     let failed = |e: notify::Error| {
         CoreError::new(Code::Io, format!("Could not watch the vault's folder for changes: {e}."))
     };
@@ -29,7 +30,9 @@ pub fn watch(dir: &Path, quiet: Duration, changed: impl Fn() + Send + 'static) -
         let _ = events.send(());
     })
     .map_err(failed)?;
-    watcher.watch(dir, RecursiveMode::NonRecursive).map_err(failed)?;
+    for dir in dirs {
+        watcher.watch(dir, RecursiveMode::NonRecursive).map_err(failed)?;
+    }
     thread::spawn(move || {
         // Ends when the watcher, and with it the sender, is dropped.
         while heard.recv().is_ok() {
@@ -52,7 +55,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
-        let watching = watch(d.path(), Duration::from_millis(300), move || {
+        let watching = watch(&[d.path()], Duration::from_millis(300), move || {
             counted.fetch_add(1, Ordering::SeqCst);
         })
         .unwrap();

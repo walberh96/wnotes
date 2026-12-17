@@ -11,7 +11,7 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::utils::config::PluginConfig;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -31,14 +31,15 @@ use zeroize::Zeroizing;
 use crate::crypto::DEFAULT_KDF;
 use crate::error::{Code, CoreError, Result};
 use crate::export::ExportFile;
+use crate::grants::Grants;
 use crate::import::{ImportKind, ImportSource};
 use crate::library::{Library, NewVault};
 use crate::model::{
-    now_ms, AppSettings, Attachment, BackupMeta, ChatMessage, Folder, Hue, Note, Opened,
-    PasswordSet, Update, VaultEntry, VaultPatch, VaultSettings, VersionMeta,
+    now_ms, AppSettings, Attachment, BackupMeta, ChatMessage, Edited, Folder, Hue, Note, Opened,
+    PasswordSet, Saved, Update, VaultEntry, VaultPatch, VaultSettings, VersionMeta,
 };
 use crate::session::Session;
-use crate::store::LOG_DIR;
+use crate::store::{Redescribed, LOG_DIR};
 use crate::watch::{self, Watching};
 use crate::{ai, export, import, settings, share};
 
@@ -47,6 +48,10 @@ pub const MAIN: &str = "main";
 pub const CAPTURE: &str = "capture";
 /// Events the core emits to the main window.
 pub const VAULT_CHANGED: &str = "vault-changed";
+/// The core closed the open vault: the payload is why, for the person.
+pub const VAULT_CLOSED: &str = "vault-closed";
+/// Another computer renamed or recolored the open vault: the payload is its entry.
+pub const VAULT_DESCRIBED: &str = "vault-described";
 pub const CAPTURED: &str = "capture";
 
 /// The watch on the open vault's logs: `None` while no vault is open.
@@ -57,6 +62,16 @@ pub struct Watch(Mutex<Option<Watching>>);
 /// the request in flight sees it is no longer current.
 #[derive(Default)]
 pub struct Ai(AtomicU64);
+
+/// The paths the app's own dialogs gave out this session: the only ones a
+/// command takes from the page.
+pub struct Picked(pub Mutex<Grants>);
+
+impl Picked {
+    fn check(&self, path: &Path) -> Result<()> {
+        self.0.lock().unwrap().check(path)
+    }
+}
 
 pub type SessionState<'a> = State<'a, Mutex<Session>>;
 
@@ -88,18 +103,33 @@ pub fn library(app: &AppHandle) -> Result<Library> {
 }
 
 /// Merges what other computers wrote to the vault in `dir`, if it is still
-/// the open one, and tells the main window what changed.
+/// the open one, and tells the main window what changed. A description
+/// rewritten so that this session is no longer right closes the vault.
 fn merge(app: &AppHandle, dir: &Path) {
-    let changes = {
+    let (changes, described) = {
         let session = app.state::<Mutex<Session>>();
         let Ok(mut session) = session.lock() else {
             return;
         };
-        match session.store() {
-            Ok(store) if store.dir() == dir => store.refresh(),
+        let described = match session.store() {
+            Ok(store) if store.dir() == dir => store.redescribed(),
             _ => return,
+        };
+        if described == Redescribed::Wrongly {
+            // Dropped as it is: closing would compact the log with a key
+            // that is no longer the vault's.
+            session.discard();
+            drop(session);
+            rewatch(app);
+            let why = "This vault's password or protection was changed on another computer. Open it again.";
+            let _ = app.emit_to(MAIN, VAULT_CLOSED, why);
+            return;
         }
+        (session.store().and_then(|store| store.refresh()), described)
     };
+    if let (Redescribed::Harmlessly(description), Ok(library)) = (described, library(app)) {
+        let _ = app.emit_to(MAIN, VAULT_DESCRIBED, library.entry(&description, dir));
+    }
     if let Ok(changes) = changes {
         if !changes.is_empty() {
             let _ = app.emit_to(MAIN, VAULT_CHANGED, changes);
@@ -107,7 +137,7 @@ fn merge(app: &AppHandle, dir: &Path) {
     }
 }
 
-/// Watches the logs of the vault that is open now, or nothing when none is.
+/// Watches the folder and the logs of the vault that is open now, or nothing when none is.
 /// Called after every command that may open or close a vault.
 fn rewatch(app: &AppHandle) {
     let open = app.state::<Mutex<Session>>().lock().ok().and_then(|session| {
@@ -117,19 +147,82 @@ fn rewatch(app: &AppHandle) {
         let logs = dir.join(LOG_DIR);
         std::fs::create_dir_all(&logs).ok()?;
         let app = app.clone();
-        watch::watch(&logs, watch::QUIET, move || merge(&app, &dir)).ok()
+        watch::watch(&[&dir, &logs], watch::QUIET, {
+            let dir = dir.clone();
+            move || merge(&app, &dir)
+        })
+        .ok()
     });
     if let Ok(mut watch) = app.state::<Watch>().0.lock() {
         *watch = watching;
     }
 }
 
-/// Quitting closes the vault as `closeVault` does: compacted, backed up if due.
-pub fn quit(app: &AppHandle) {
+/// Exiting closes the vault as `closeVault` does: compacted, backed up if due.
+pub fn close_at_exit(app: &AppHandle) {
     if let (Ok(library), Ok(mut session)) = (library(app), app.state::<Mutex<Session>>().lock()) {
         library.close(&mut session);
     }
 }
+
+/// Sent to the main window when the person asks to quit: the page writes
+/// what it has not written yet and answers with the `quit` command.
+pub const QUIT_REQUESTED: &str = "quit-requested";
+/// How long the page's answer is waited for.
+const QUIT_WAIT: Duration = Duration::from_secs(3);
+
+/// Whether quitting was asked for already.
+#[derive(Default)]
+pub struct Quitting(AtomicBool);
+
+/// The person asked to quit. The page is asked first, since it writes a
+/// change a moment after it is made; one that does not answer in time, or
+/// is asked twice, is not waited for.
+pub fn request_quit(app: &AppHandle) {
+    let asked_before = app.state::<Quitting>().0.swap(true, Ordering::SeqCst);
+    if asked_before || app.get_webview_window(MAIN).is_none() || app.emit_to(MAIN, QUIT_REQUESTED, ()).is_err() {
+        return app.exit(0);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_WAIT);
+        app.exit(0);
+    });
+}
+
+/// The page's answer to `quit-requested`, once what was pending is written.
+/// Exiting closes the vault.
+#[tauri::command(async)]
+pub fn quit(app: AppHandle) -> Result<()> {
+    app.exit(0);
+    Ok(())
+}
+
+/// The app's own menu on macOS, in place of the system's default one. No
+/// "Close Window": Cmd+W is the page's, to close a tab. Edit is what makes
+/// the clipboard's keys work in the page. Quit is the app's own item, so
+/// that it asks the page first.
+#[cfg(target_os = "macos")]
+pub fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, MenuItem, SubmenuBuilder};
+    let name = app.package_info().name.clone();
+    let quit = MenuItem::with_id(app, QUIT_ITEM, format!("Quit {name}"), true, Some("Cmd+Q"))?;
+    let about = SubmenuBuilder::new(app, name)
+        .about(None)
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&quit)
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().separator().bring_all_to_front().build()?;
+    MenuBuilder::new(app).items(&[&about, &edit, &window]).build()
+}
+
+/// The id of the menu's Quit item.
+pub const QUIT_ITEM: &str = "quit";
 
 // ── vaults ────────────────────────────────────────────────────────────────
 
@@ -148,6 +241,10 @@ pub fn create_vault(
     icon: Option<String>,
     dir: Option<PathBuf>,
 ) -> Result<Opened> {
+    if let Some(dir) = &dir {
+        let picked = app.state::<Picked>();
+        picked.check(dir)?;
+    }
     let new = NewVault {
         name: &name,
         password: password.as_ref().map(|p| p.as_str()),
@@ -227,7 +324,8 @@ pub fn new_recovery_key(
 }
 
 #[tauri::command(async)]
-pub fn add_vault(app: AppHandle, dir: PathBuf) -> Result<VaultEntry> {
+pub fn add_vault(app: AppHandle, picked: State<'_, Picked>, dir: PathBuf) -> Result<VaultEntry> {
+    picked.check(&dir)?;
     library(&app)?.add(&dir)
 }
 
@@ -235,9 +333,11 @@ pub fn add_vault(app: AppHandle, dir: PathBuf) -> Result<VaultEntry> {
 pub fn move_vault(
     app: AppHandle,
     session: SessionState<'_>,
+    picked: State<'_, Picked>,
     id: String,
     dir: PathBuf,
 ) -> Result<VaultEntry> {
+    picked.check(&dir)?;
     library(&app)?.move_vault(&session.lock().unwrap(), &id, &dir)
 }
 
@@ -258,8 +358,9 @@ pub fn delete_vault(app: AppHandle, session: SessionState<'_>, id: String) -> Re
 // ── records of the open vault ─────────────────────────────────────────────
 
 #[tauri::command(async)]
-pub fn put_notes(session: SessionState<'_>, notes: Vec<Note>) -> Result<()> {
-    session.lock().unwrap().store()?.put_notes(now_ms(), &notes)
+pub fn put_notes(session: SessionState<'_>, notes: Vec<Edited>) -> Result<Saved> {
+    let edits = notes.iter().map(|edited| (&edited.note, edited.rev.as_deref()));
+    session.lock().unwrap().store()?.put_edits(now_ms(), edits)
 }
 
 #[tauri::command(async)]
@@ -328,14 +429,53 @@ pub fn get_settings(app: AppHandle) -> Result<AppSettings> {
 }
 
 #[tauri::command(async)]
-pub fn set_settings(app: AppHandle, patch: Map<String, Value>) -> Result<AppSettings> {
+pub fn set_settings(
+    app: AppHandle,
+    picked: State<'_, Picked>,
+    patch: Map<String, Value>,
+) -> Result<AppSettings> {
     let config = library(&app)?.config;
+    check_patch(&picked.0.lock().unwrap(), &patch)?;
     let before = settings::get(&config).capture_shortcut;
-    let set = settings::set(&config, &patch)?;
-    if set.capture_shortcut != before {
-        register_capture(&app, &set.capture_shortcut);
+    let (before, wanted) = (before.trim(), patch.get("captureShortcut").and_then(Value::as_str).map(str::trim));
+    // The new shortcut is taken before anything is stored: one the system
+    // refuses is not kept as set, and the one before it stays.
+    // The same keys spelled another way are the shortcut it already holds.
+    let same = |a: &str, b: &str| a == b || a.parse::<Shortcut>().is_ok_and(|a| b.parse().ok() == Some(a));
+    let taken = wanted.filter(|shortcut| !shortcut.is_empty() && !same(shortcut, before));
+    if let Some(shortcut) = taken {
+        listen_for_capture(&app, shortcut).map_err(|_| {
+            CoreError::invalid("That shortcut could not be registered: another app may hold it.")
+        })?;
+    }
+    let set = settings::set(&config, &patch).inspect_err(|_| {
+        if let Some(shortcut) = taken {
+            let _ = app.global_shortcut().unregister(shortcut);
+        }
+    })?;
+    if wanted.is_some_and(|shortcut| !same(shortcut, before)) && !before.is_empty() {
+        let _ = app.global_shortcut().unregister(before);
     }
     Ok(set)
+}
+
+/// What a patch of settings must pass before any of it is stored: a backup
+/// folder the person picked, a model's address on this computer, a shortcut
+/// the system can read.
+fn check_patch(picked: &Grants, patch: &Map<String, Value>) -> Result<()> {
+    let text = |field: &str| patch.get(field).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    if let Some(dir) = text("backupDir") {
+        picked.check(Path::new(dir))?;
+    }
+    if let Some(endpoint) = text("aiEndpoint") {
+        ai::endpoint(endpoint)?;
+    }
+    if let Some(shortcut) = text("captureShortcut") {
+        shortcut.parse::<Shortcut>().map_err(|_| {
+            CoreError::invalid("That is not a key combination the system can register.")
+        })?;
+    }
+    Ok(())
 }
 
 // ── backups ───────────────────────────────────────────────────────────────
@@ -357,58 +497,93 @@ pub fn restore_backup(app: AppHandle, session: SessionState<'_>, id: String) -> 
 
 // ── dialogs ───────────────────────────────────────────────────────────────
 
-fn picked(path: Option<tauri_plugin_dialog::FilePath>) -> Option<String> {
-    Some(path?.into_path().ok()?.to_string_lossy().into_owned())
+/// What a dialog answered, noted as picked: from now on the page may name it.
+fn chosen(picked: &Picked, path: Option<tauri_plugin_dialog::FilePath>, folder: bool) -> Option<String> {
+    let path = path?.into_path().ok()?;
+    let mut grants = picked.0.lock().unwrap();
+    if folder {
+        grants.folder(&path);
+    } else {
+        grants.file(&path);
+    }
+    Some(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command(async)]
-pub fn pick_folder(app: AppHandle, title: String) -> Option<String> {
-    picked(app.dialog().file().set_title(title).blocking_pick_folder())
+pub fn pick_folder(app: AppHandle, picked: State<'_, Picked>, title: String) -> Option<String> {
+    chosen(&picked, app.dialog().file().set_title(title).blocking_pick_folder(), true)
 }
 
 #[tauri::command(async)]
-pub fn pick_file(app: AppHandle, title: String, extensions: Vec<String>) -> Option<String> {
+pub fn pick_file(
+    app: AppHandle,
+    picked: State<'_, Picked>,
+    title: String,
+    extensions: Vec<String>,
+) -> Option<String> {
     let mut dialog = app.dialog().file().set_title(title);
     if !extensions.is_empty() {
         let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
         dialog = dialog.add_filter("Files", &extensions);
     }
-    picked(dialog.blocking_pick_file())
+    chosen(&picked, dialog.blocking_pick_file(), false)
 }
 
 #[tauri::command(async)]
-pub fn pick_save(app: AppHandle, title: String, name: String) -> Option<String> {
-    picked(app.dialog().file().set_title(title).set_file_name(name).blocking_save_file())
+pub fn pick_save(app: AppHandle, picked: State<'_, Picked>, title: String, name: String) -> Option<String> {
+    chosen(&picked, app.dialog().file().set_title(title).set_file_name(name).blocking_save_file(), false)
 }
 
 // ── import, export, shared notes ──────────────────────────────────────────
 
 #[tauri::command(async)]
-pub fn read_import(session: SessionState<'_>, path: PathBuf, kind: ImportKind) -> Result<ImportSource> {
+pub fn read_import(
+    session: SessionState<'_>,
+    picked: State<'_, Picked>,
+    path: PathBuf,
+    kind: ImportKind,
+) -> Result<ImportSource> {
+    picked.check(&path)?;
     import::read(session.lock().unwrap().store()?, &path, kind, now_ms())
 }
 
 #[tauri::command(async)]
-pub fn write_export(session: SessionState<'_>, dir: PathBuf, files: Vec<ExportFile>) -> Result<()> {
+pub fn write_export(
+    session: SessionState<'_>,
+    picked: State<'_, Picked>,
+    dir: PathBuf,
+    files: Vec<ExportFile>,
+) -> Result<()> {
+    picked.check(&dir)?;
     export::write(session.lock().unwrap().current(), &dir, &files)
 }
 
 #[tauri::command(async)]
 pub fn write_shared(
     session: SessionState<'_>,
+    picked: State<'_, Picked>,
     path: PathBuf,
     password: Secret,
     notes: Vec<Note>,
 ) -> Result<()> {
+    picked.check(&path)?;
     share::write(session.lock().unwrap().store()?, &path, &password, &notes, &DEFAULT_KDF)
 }
 
 #[tauri::command(async)]
-pub fn read_shared(session: SessionState<'_>, path: PathBuf, password: Secret) -> Result<Vec<Note>> {
+pub fn read_shared(
+    session: SessionState<'_>,
+    picked: State<'_, Picked>,
+    path: PathBuf,
+    password: Secret,
+) -> Result<Vec<Note>> {
+    picked.check(&path)?;
     let mut session = session.lock().unwrap();
     session.store()?;
     // A wrong password counts as any other wrong password does.
-    let shared = session.guarded(|| share::open(&path, &password))?;
+    // In this session only: whoever has the file can guess at it elsewhere anyway.
+    let what = format!("file {}", path.display());
+    let shared = session.guarded(&what, || share::open(&path, &password, &DEFAULT_KDF))?;
     share::take(session.store()?, shared, now_ms())
 }
 
@@ -505,7 +680,7 @@ pub async fn check_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Resu
         .timeout(Duration::from_secs(20))
         // On Windows installing ends the app from inside the plugin, so the vault closes here.
         .on_before_exit(move || {
-            quit(&closing);
+            close_at_exit(&closing);
             closing.cleanup_before_exit();
         })
         .build()
@@ -525,7 +700,7 @@ pub async fn install_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Re
     update.download_and_install(|_, _| {}, || {}).await.map_err(install_failed)?;
     // Windows went on from its installer. Elsewhere the new version is in place: the vault
     // closes as quitting closes it, and the app starts again.
-    quit(&app);
+    close_at_exit(&app);
     app.restart()
 }
 
@@ -544,6 +719,21 @@ pub fn notify(app: AppHandle, title: String, body: String) -> Result<()> {
         let _ = notification.builder().title(title).body(body).show();
     }
     Ok(())
+}
+
+/// Whether a window that goes to `url` stays in the app: its own pages and
+/// nothing else. A page that runs someone else's script could otherwise
+/// leave for a site of its choosing with the notes in the address.
+pub fn stays_home(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
+    let own = match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        // Windows serves the app's pages from here.
+        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        // An empty frame, and one written in place (printing uses one): neither loads anything.
+        "about" => matches!(url.as_str(), "about:blank" | "about:srcdoc"),
+        _ => false,
+    };
+    own || (cfg!(debug_assertions) && dev.is_some_and(|dev| dev.origin() == url.origin()))
 }
 
 /// Only what a note can sensibly link to: a web page or a mail address.
@@ -593,23 +783,26 @@ fn show_capture(app: &AppHandle) {
     }
 }
 
-/// Makes `shortcut` the system-wide key that opens quick capture; empty:
-/// none. A shortcut the system refuses is said on the console and the app
-/// goes on without it.
-pub fn register_capture(app: &AppHandle, shortcut: &str) {
-    let shortcuts = app.global_shortcut();
-    let _ = shortcuts.unregister_all();
-    if shortcut.trim().is_empty() {
-        return;
-    }
-    let registered = shortcuts.on_shortcut(shortcut.trim(), |app, _, event| {
+/// Asks the system for `shortcut` as a key that opens quick capture.
+fn listen_for_capture(app: &AppHandle, shortcut: &str) -> std::result::Result<(), tauri_plugin_global_shortcut::Error> {
+    app.global_shortcut().on_shortcut(shortcut, |app, _, event| {
         if event.state == ShortcutState::Pressed {
             // Windows are made on the main thread.
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || show_capture(&handle));
         }
-    });
-    if let Err(e) = registered {
+    })
+}
+
+/// As the app starts: makes the stored `shortcut` the system-wide key that
+/// opens quick capture; empty: none. A shortcut the system refuses is said
+/// on the console and the app goes on without it.
+pub fn register_capture(app: &AppHandle, shortcut: &str) {
+    let _ = app.global_shortcut().unregister_all();
+    if shortcut.trim().is_empty() {
+        return;
+    }
+    if let Err(e) = listen_for_capture(app, shortcut.trim()) {
         eprintln!("WNotes: the quick-capture shortcut \"{shortcut}\" could not be registered: {e}");
     }
 }
@@ -647,6 +840,70 @@ mod tests {
             let err = body_bytes(&InvokeBody::Json(not_bytes)).unwrap_err();
             assert_eq!(err.code, Code::Invalid);
         }
+    }
+
+    #[test]
+    fn a_window_only_goes_to_the_apps_own_pages() {
+        let url = |text: &str| tauri::Url::parse(text).unwrap();
+        let dev = url("http://localhost:1420");
+        for home in ["tauri://localhost/index.html#capture", "http://tauri.localhost/", "https://tauri.localhost/a", "about:blank", "about:srcdoc"] {
+            assert!(stays_home(&url(home), None), "{home}");
+        }
+        for away in [
+            "https://example.com/?notes=everything",
+            "http://localhost:1420/",
+            "tauri://example.com/",
+            "http://tauri.localhost.example.com/",
+            "wnblob://localhost/an-attachment",
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "about:config",
+        ] {
+            assert!(!stays_home(&url(away), None), "{away}");
+        }
+        // The page a dev window is served from, in a debug build only.
+        assert_eq!(stays_home(&url("http://localhost:1420/selftest.html"), Some(&dev)), cfg!(debug_assertions));
+        assert!(!stays_home(&url("http://localhost:9999/"), Some(&dev)));
+    }
+
+    #[test]
+    fn the_pages_policy_lets_nothing_be_sent_or_embedded_elsewhere() {
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = config["app"]["security"]["csp"].as_str().unwrap();
+        for directive in ["default-src 'self'", "form-action 'none'", "base-uri 'none'", "object-src 'none'", "frame-src 'self'"] {
+            assert!(csp.split(';').any(|part| part.trim() == directive), "{directive}");
+        }
+    }
+
+    #[test]
+    fn a_patch_of_settings_is_checked_before_any_of_it_is_stored() {
+        let patch = |value: Value| value.as_object().unwrap().clone();
+        let mut picked = Grants::default();
+        let refused = |picked: &Grants, value: Value| check_patch(picked, &patch(value)).unwrap_err();
+
+        // The model's address: on this computer, as `ai.rs` asks before every request.
+        let err = refused(&picked, serde_json::json!({ "aiEndpoint": "http://example.com:11434" }));
+        assert_eq!(err.code, Code::Invalid);
+        assert!(err.message.contains("on this computer"));
+        assert_eq!(refused(&picked, serde_json::json!({ "aiEndpoint": "http://localhost:11434/?x=" })).code, Code::Invalid);
+        check_patch(&picked, &patch(serde_json::json!({ "aiEndpoint": "http://127.0.0.1:11434" }))).unwrap();
+
+        // The shortcut: one the system can read; empty is none.
+        for unreadable in ["Space+Space+Nothing", "CommandOrControl+", "not a key"] {
+            let err = refused(&picked, serde_json::json!({ "captureShortcut": unreadable }));
+            assert_eq!(err.code, Code::Invalid, "{unreadable}");
+        }
+        for fine in ["CommandOrControl+Shift+Space", "Alt+N", ""] {
+            check_patch(&picked, &patch(serde_json::json!({ "captureShortcut": fine }))).unwrap();
+        }
+
+        // The backup folder: one the person picked; none is the app's own.
+        let dir = if cfg!(windows) { "C:\\Backups" } else { "/Backups" };
+        let err = refused(&picked, serde_json::json!({ "backupDir": dir }));
+        assert!(err.message.contains("dialog"));
+        picked.folder(Path::new(dir));
+        check_patch(&picked, &patch(serde_json::json!({ "backupDir": dir, "editorSize": 18 }))).unwrap();
+        check_patch(&picked, &patch(serde_json::json!({ "backupDir": null }))).unwrap();
     }
 
     #[test]

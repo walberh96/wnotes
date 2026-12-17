@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 pub fn new_id() -> String {
@@ -134,32 +134,121 @@ pub struct VaultEntry {
     pub external: bool,
 }
 
+/// A note as the page sees it: the record, and the revision it stands at.
+/// A conflict copy has none: it is not a record until it is saved.
+#[derive(Serialize)]
+struct Seen<'a> {
+    #[serde(flatten)]
+    note: &'a Note,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rev: Option<&'a String>,
+}
+
+fn seen<'a>(notes: &'a [Note], revs: &'a BTreeMap<String, String>) -> Vec<Seen<'a>> {
+    notes.iter().map(|note| Seen { note, rev: revs.get(&note.id) }).collect()
+}
+
+/// A note as the page saves it: the record, and the revision it was edited
+/// from. Without one, the save is taken as made from the note as it is now.
+#[derive(Debug, Deserialize)]
+pub struct Edited {
+    #[serde(flatten)]
+    pub note: Note,
+    #[serde(default)]
+    pub rev: Option<String>,
+}
+
+/// What saving notes answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    /// By note id: the revision each saved note now stands at.
+    pub revs: BTreeMap<String, String>,
+    /// The copies the save made of what it did not see: a note saved from a
+    /// revision another computer had since written over.
+    pub conflicts: Vec<Note>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct VaultState {
     pub notes: Vec<Note>,
     pub folders: Vec<Folder>,
     pub attachments: Vec<Attachment>,
     pub settings: VaultSettings,
+    /// By note id: the revision the note stands at. The page sees it as
+    /// each note's `rev`.
+    pub revs: BTreeMap<String, String>,
+}
+
+impl Serialize for VaultState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            notes: Vec<Seen<'a>>,
+            folders: &'a [Folder],
+            attachments: &'a [Attachment],
+            settings: &'a VaultSettings,
+        }
+        let wire = Wire {
+            notes: seen(&self.notes, &self.revs),
+            folders: &self.folders,
+            attachments: &self.attachments,
+            settings: &self.settings,
+        };
+        wire.serialize(serializer)
+    }
 }
 
 /// Records another computer wrote to the open vault, already merged.
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Changes {
     pub notes: Vec<Note>,
+    /// The revision each of `notes` stands at: the page sees it as its `rev`.
+    pub revs: BTreeMap<String, String>,
     pub folders: Vec<Folder>,
     pub attachments: Vec<Attachment>,
     pub settings: Option<VaultSettings>,
     pub purged_notes: Vec<String>,
     pub removed_folders: Vec<String>,
+    /// For the person: a log that was cut back while the vault was open.
+    pub warnings: Vec<String>,
+}
+
+impl Serialize for Changes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire<'a> {
+            notes: Vec<Seen<'a>>,
+            folders: &'a [Folder],
+            attachments: &'a [Attachment],
+            settings: &'a Option<VaultSettings>,
+            purged_notes: &'a [String],
+            removed_folders: &'a [String],
+            warnings: &'a [String],
+        }
+        let wire = Wire {
+            notes: seen(&self.notes, &self.revs),
+            folders: &self.folders,
+            attachments: &self.attachments,
+            settings: &self.settings,
+            purged_notes: &self.purged_notes,
+            removed_folders: &self.removed_folders,
+            warnings: &self.warnings,
+        };
+        wire.serialize(serializer)
+    }
 }
 
 impl Changes {
-    /// What is new or different in `after`, and what is no longer in it.
+    /// What is new or different in `after`, and what is no longer in it. A
+    /// note at another revision is different even when it reads the same:
+    /// the page's next save says which revision it was made from.
     pub fn between(before: &VaultState, after: &VaultState) -> Self {
+        let moved = |n: &&Note| !before.notes.contains(n) || before.revs.get(&n.id) != after.revs.get(&n.id);
+        let notes: Vec<Note> = after.notes.iter().filter(moved).cloned().collect();
         Self {
-            notes: after.notes.iter().filter(|n| !before.notes.contains(n)).cloned().collect(),
+            revs: notes.iter().filter_map(|n| Some((n.id.clone(), after.revs.get(&n.id)?.clone()))).collect(),
+            notes,
             folders: after.folders.iter().filter(|f| !before.folders.contains(f)).cloned().collect(),
             attachments: after
                 .attachments
@@ -170,6 +259,7 @@ impl Changes {
             settings: (before.settings != after.settings).then(|| after.settings.clone()),
             purged_notes: gone(&before.notes, &after.notes, |n| &n.id),
             removed_folders: gone(&before.folders, &after.folders, |f| &f.id),
+            warnings: vec![],
         }
     }
 
@@ -193,6 +283,9 @@ pub struct Opened {
     pub entry: VaultEntry,
     pub state: VaultState,
     pub recovery_key: Option<Zeroizing<String>>,
+    /// For the person: what this computer once read from the vault and no
+    /// longer finds there. The vault is open all the same.
+    pub warnings: Vec<String>,
 }
 
 /// What `setPassword` answers.
@@ -387,5 +480,50 @@ mod tests {
     fn ids_are_unique() {
         let ids: HashSet<_> = (0..500).map(|_| new_id()).collect();
         assert_eq!(ids.len(), 500);
+    }
+
+    #[test]
+    fn the_page_sees_each_notes_revision_on_the_note_and_gives_it_back() {
+        let note = Note {
+            id: "n".into(),
+            title: "T".into(),
+            ..Note::default()
+        };
+        let copy = Note {
+            id: "c".into(),
+            ..Note::default()
+        };
+        let state = VaultState {
+            notes: vec![note.clone(), copy],
+            revs: BTreeMap::from([("n".to_string(), "7-device".to_string())]),
+            ..VaultState::default()
+        };
+        let wire = serde_json::to_value(&state).unwrap();
+        assert_eq!(wire["notes"][0]["rev"], json!("7-device"));
+        assert_eq!(wire["notes"][0]["title"], json!("T"));
+        assert!(wire["notes"][1].get("rev").is_none());
+        assert!(wire.get("revs").is_none());
+        let fields: Vec<&String> = wire.as_object().unwrap().keys().collect();
+        assert_eq!(fields, ["attachments", "folders", "notes", "settings"]);
+
+        // What the page sends to be saved is what it was given, edited.
+        let edited: Edited = serde_json::from_value(json!({ "id": "n", "title": "T2", "rev": "7-device" })).unwrap();
+        assert_eq!((edited.note.title.as_str(), edited.rev.as_deref()), ("T2", Some("7-device")));
+        let unseen: Edited = serde_json::from_value(json!({ "id": "new", "title": "N" })).unwrap();
+        assert_eq!(unseen.rev, None);
+
+        // The same note at another revision is a change, with the page's field names.
+        let later = VaultState {
+            revs: BTreeMap::from([("n".to_string(), "9-other".to_string())]),
+            ..state.clone()
+        };
+        let changes = Changes::between(&state, &later);
+        assert_eq!(changes.notes, vec![note]);
+        let wire = serde_json::to_value(&changes).unwrap();
+        assert_eq!(wire["notes"][0]["rev"], json!("9-other"));
+        for field in ["purgedNotes", "removedFolders", "warnings", "settings", "folders", "attachments"] {
+            assert!(wire.get(field).is_some(), "{field}");
+        }
+        assert!(Changes::between(&state, &state).is_empty());
     }
 }

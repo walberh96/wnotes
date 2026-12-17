@@ -31,7 +31,12 @@ fn refuse(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(status).body(Vec::new()).expect("an empty response")
 }
 
-pub fn answer(session: &Mutex<Session>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+/// `window` is the label of the window that asks: only the main one shows
+/// attachments, and no other is answered.
+pub fn answer(session: &Mutex<Session>, window: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    if window != crate::commands::MAIN {
+        return refuse(StatusCode::FORBIDDEN);
+    }
     let id = request.uri().path().trim_start_matches('/');
     let found = match session.lock() {
         Ok(session) => match session.current() {
@@ -86,7 +91,7 @@ mod tests {
         if let Some(range) = range {
             request = request.header(RANGE, range);
         }
-        answer(session, &request.body(Vec::new()).unwrap())
+        answer(session, "main", &request.body(Vec::new()).unwrap())
     }
 
     #[test]
@@ -109,7 +114,9 @@ mod tests {
             .uri(format!("http://{SCHEME}.localhost/{}", picture.id))
             .body(Vec::new())
             .unwrap();
-        assert_eq!(answer(&session, &windows).body(), b"0123456789");
+        assert_eq!(answer(&session, "main", &windows).body(), b"0123456789");
+        // The quick-capture window, or any other, is told no.
+        assert_eq!(answer(&session, "capture", &windows).status(), StatusCode::FORBIDDEN);
 
         let part = get(&session, &picture.id, Some("bytes=2-5"));
         assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);

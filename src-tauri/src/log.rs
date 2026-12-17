@@ -1,9 +1,12 @@
-//! One computer's log in a vault: the line `WNLOG2 <vault id> <device id>`,
-//! then frames, each `u32 length (LE) | payload`.
+//! One computer's log in a vault: the line `WNLOG2 <vault id> <device id>
+//! <epoch>`, then frames, each `u32 length (LE) | payload`.
 //!
 //! In a protected vault a payload is `nonce | ciphertext and tag`, sealed for
-//! this vault, this device and this position, so a frame cannot be moved,
-//! repeated or taken from another log. In an unprotected vault it is the JSON.
+//! this vault, this device, this epoch and this position, so a frame cannot
+//! be moved, repeated or taken from another log. The epoch is random and new
+//! each time a log is rewritten whole (a compaction, a change of protection):
+//! a frame of the file as it was before does not read in the one that
+//! replaced it. In an unprotected vault a payload is the JSON.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +16,17 @@ use crate::crypto::{self, Key};
 use crate::error::{Code, CoreError, Result};
 
 pub const EXTENSION: &str = "wnl";
+
+/// A sealed frame's JSON is padded with spaces to a multiple of this, so a
+/// log shows which kilobyte each revision fits in and not its length. One
+/// kilobyte: most records (a short note, a folder, a computer's name) then
+/// look alike, and no revision costs more than a kilobyte over its size.
+pub const BUCKET: usize = 1024;
+
+/// A Lamport clock grows by one a write. Past this no computer got there by
+/// writing: the frame is not believed, since every later edit, counted from
+/// it, would wrap around and be taken for an older one.
+pub const MAX_CLOCK: u64 = 1 << 53;
 
 /// One revision of one record. Every field has a default, so a frame written
 /// by a later version still reads: an unreadable frame would cut its log.
@@ -30,26 +44,63 @@ pub struct Frame {
     pub data: Value,
 }
 
+/// The header the first builds wrote, with no epoch: still read, and
+/// replaced by one with an epoch the next time its log is rewritten.
 pub fn header(vault: &str, device: &str) -> Vec<u8> {
-    format!("WNLOG2 {vault} {device}\n").into_bytes()
+    header_in(vault, device, "")
 }
 
-fn aad(vault: &str, device: &str, index: u64) -> Vec<u8> {
-    format!("{vault}\n{device}\n{index}").into_bytes()
+pub fn header_in(vault: &str, device: &str, epoch: &str) -> Vec<u8> {
+    let epoch = if epoch.is_empty() { String::new() } else { format!(" {epoch}") };
+    format!("WNLOG2 {vault} {device}{epoch}\n").into_bytes()
 }
 
-/// The bytes of the frame at position `index` of this log.
-pub fn encode(
+/// A name for one writing of a log, never used before.
+pub fn new_epoch() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+fn is_epoch(bytes: &[u8]) -> bool {
+    bytes.iter().all(u8::is_ascii_alphanumeric)
+}
+
+/// Whether these bytes begin as a log of some other vault's.
+pub fn headed_elsewhere(bytes: &[u8], vault: &str) -> bool {
+    let ours = format!("WNLOG2 {vault} ").into_bytes();
+    // A header still arriving is not yet another vault's.
+    bytes.starts_with(b"WNLOG2 ") && !bytes.starts_with(&ours) && !ours.starts_with(bytes)
+}
+
+fn aad(vault: &str, device: &str, epoch: &str, index: u64) -> Vec<u8> {
+    if epoch.is_empty() {
+        return format!("{vault}\n{device}\n{index}").into_bytes();
+    }
+    format!("{vault}\n{device}\n{epoch}\n{index}").into_bytes()
+}
+
+/// A frame of a log with no epoch, as the first builds wrote them.
+pub fn encode(key: Option<&Key>, vault: &str, device: &str, index: u64, frame: &Frame) -> Result<Vec<u8>> {
+    encode_in(key, vault, device, "", index, frame)
+}
+
+/// The bytes of the frame at position `index` of this log, in this epoch.
+pub fn encode_in(
     key: Option<&Key>,
     vault: &str,
     device: &str,
+    epoch: &str,
     index: u64,
     frame: &Frame,
 ) -> Result<Vec<u8>> {
     let failed = || CoreError::new(Code::Io, "Could not prepare the change to be saved.");
-    let json = Zeroizing::new(serde_json::to_vec(frame).map_err(|_| failed())?);
+    let mut json = Zeroizing::new(serde_json::to_vec(frame).map_err(|_| failed())?);
     let payload = match key {
-        Some(key) => crypto::seal(key, &aad(vault, device, index), &json).map_err(|_| failed())?,
+        Some(key) => {
+            // Trailing spaces: still the same JSON to whoever reads it.
+            let padded = json.len().div_ceil(BUCKET) * BUCKET;
+            json.resize(padded, b' ');
+            crypto::seal(key, &aad(vault, device, epoch, index), &json).map_err(|_| failed())?
+        }
         None => json.to_vec(),
     };
     let length = u32::try_from(payload.len())
@@ -65,15 +116,17 @@ fn decode(
     key: Option<&Key>,
     vault: &str,
     device: &str,
+    epoch: &str,
     index: u64,
 ) -> Option<Frame> {
-    match key {
+    let frame: Frame = match key {
         Some(key) => {
-            let json = crypto::open(key, &aad(vault, device, index), payload).ok()?;
-            serde_json::from_slice(&json).ok()
+            let json = crypto::open(key, &aad(vault, device, epoch, index), payload).ok()?;
+            serde_json::from_slice(&json).ok()?
         }
-        None => serde_json::from_slice(payload).ok(),
-    }
+        None => serde_json::from_slice(payload).ok()?,
+    };
+    (frame.clock <= MAX_CLOCK).then_some(frame)
 }
 
 /// What follows the frames that read.
@@ -95,22 +148,32 @@ pub struct Read {
     /// How many bytes the header and those frames take.
     pub good: usize,
     pub tail: Tail,
+    /// The epoch its header names; empty for a log of the first builds.
+    pub epoch: String,
 }
 
 /// Reads a log's bytes. `None`: this is not the log of this device in this
 /// vault (another header), so nothing in it can be trusted.
 pub fn read(bytes: &[u8], key: Option<&Key>, vault: &str, device: &str) -> Option<Read> {
-    let head = header(vault, device);
-    if !bytes.starts_with(&head) {
+    let head = format!("WNLOG2 {vault} {device}").into_bytes();
+    let Some(end) = bytes.iter().position(|b| *b == b'\n') else {
         // A header cut short is a log whose first write did not finish.
-        return head.starts_with(bytes).then(|| Read {
+        let begun = head.starts_with(bytes)
+            || bytes.strip_prefix(&head[..]).is_some_and(|rest| rest.first() == Some(&b' ') && is_epoch(&rest[1..]));
+        return begun.then(|| Read {
             frames: vec![],
             good: 0,
             tail: if bytes.is_empty() { Tail::Clean } else { Tail::Torn },
+            epoch: String::new(),
         });
-    }
+    };
+    let epoch = match bytes[..end].strip_prefix(&head[..])? {
+        [] => "",
+        [b' ', epoch @ ..] if is_epoch(epoch) => std::str::from_utf8(epoch).ok()?,
+        _ => return None,
+    };
     let mut frames = Vec::new();
-    let mut at = head.len();
+    let mut at = end + 1;
     let tail = loop {
         let rest = &bytes[at..];
         if rest.is_empty() {
@@ -121,9 +184,15 @@ pub fn read(bytes: &[u8], key: Option<&Key>, vault: &str, device: &str) -> Optio
         }
         let length = u32::from_le_bytes(rest[..4].try_into().expect("four bytes")) as usize;
         if length > rest.len() - 4 {
-            break Tail::Torn;
+            // Without a key a frame cut short still begins as JSON. One that
+            // does not was never a plain frame: it is sealed, under a length
+            // someone rewrote to make it pass for an append that did not finish.
+            let begun = &rest[4..];
+            let plain = begun.is_empty()
+                || serde_json::from_slice::<Value>(begun).is_err_and(|e| e.is_eof());
+            break if key.is_some() || plain { Tail::Torn } else { Tail::Unreadable };
         }
-        match decode(&rest[4..4 + length], key, vault, device, frames.len() as u64) {
+        match decode(&rest[4..4 + length], key, vault, device, epoch, frames.len() as u64) {
             Some(frame) => {
                 frames.push(frame);
                 at += 4 + length;
@@ -135,6 +204,7 @@ pub fn read(bytes: &[u8], key: Option<&Key>, vault: &str, device: &str) -> Optio
         frames,
         good: at,
         tail,
+        epoch: epoch.to_string(),
     })
 }
 
@@ -309,5 +379,72 @@ mod tests {
         let read = read(&bytes, None, "v", "d").unwrap();
         assert_eq!(read.frames[0].kind, "sticker");
         assert_eq!(read.tail, Tail::Clean);
+    }
+
+    #[test]
+    fn a_frame_reads_only_in_the_epoch_it_was_written_in() {
+        let key = random_key();
+        let written = |epoch: &str| {
+            let mut bytes = header_in("v", "d", epoch);
+            bytes.extend(encode_in(Some(&key), "v", "d", epoch, 0, &frame(0)).unwrap());
+            bytes
+        };
+        let (one, other) = (new_epoch(), new_epoch());
+        assert_ne!(one, other);
+        let log = written(&one);
+        let whole = read(&log, Some(&key), "v", "d").unwrap();
+        assert_eq!((ids(&whole), whole.epoch.as_str(), whole.tail), (vec!["note-0"], one.as_str(), Tail::Clean));
+
+        // The same frame under another epoch's header, and under none.
+        let frame_bytes = &log[header_in("v", "d", &one).len()..];
+        for head in [header_in("v", "d", &other), header("v", "d")] {
+            let moved = [&head[..], frame_bytes].concat();
+            let read = read(&moved, Some(&key), "v", "d").unwrap();
+            assert!(read.frames.is_empty());
+            assert_eq!(read.tail, Tail::Unreadable);
+        }
+        // A header still arriving is an empty log; one that says something else is none.
+        let head = header_in("v", "d", &one);
+        assert_eq!(read(&head[..head.len() - 3], None, "v", "d").unwrap().tail, Tail::Torn);
+        assert!(read(b"WNLOG2 v d not/an/epoch\n", None, "v", "d").is_none());
+        assert!(read(b"WNLOG2 v d2\n", None, "v", "d").is_none());
+    }
+
+    #[test]
+    fn a_sealed_frame_shows_which_kilobyte_its_record_fits_in_and_no_more() {
+        let key = random_key();
+        let sized = |body: usize, key: Option<&Key>| {
+            let frame = Frame {
+                data: json!({ "body": "x".repeat(body) }),
+                ..frame(1)
+            };
+            let bytes = encode(key, "v", "d", 0, &frame).unwrap();
+            // And it still reads back as it was written.
+            let log = [&header("v", "d")[..], &bytes[..]].concat();
+            assert_eq!(read(&log, key, "v", "d").unwrap().frames, vec![frame]);
+            bytes.len()
+        };
+        let sealed = |body| sized(body, Some(&key));
+        assert_eq!(sealed(0), sealed(700));
+        assert_eq!(sealed(1100), sealed(1900));
+        assert_eq!(sealed(1100) - sealed(700), 1024);
+        // In a vault without a password there is nothing to hide: the JSON as it is.
+        assert_eq!(sized(700, None) - sized(0, None), 700);
+    }
+
+    #[test]
+    fn a_clock_no_computer_could_have_reached_is_not_believed() {
+        let far = Frame {
+            clock: u64::MAX,
+            ..frame(1)
+        };
+        for key in [Some(random_key()), None] {
+            let mut bytes = header("v", "d");
+            bytes.extend(encode(key.as_ref(), "v", "d", 0, &frame(0)).unwrap());
+            bytes.extend(encode(key.as_ref(), "v", "d", 1, &far).unwrap());
+            let read = read(&bytes, key.as_ref(), "v", "d").unwrap();
+            assert_eq!(ids(&read), vec!["note-0"]);
+            assert_eq!(read.tail, Tail::Unreadable);
+        }
     }
 }

@@ -84,8 +84,9 @@ pub fn write(store: &Store, path: &Path, password: &str, notes: &[Note], kdf: &K
 }
 
 /// Decrypts a shared file. A password that does not open it is
-/// `wrong-password`, for the backoff to count.
-pub fn open(path: &Path, password: &str) -> Result<Shared> {
+/// `wrong-password`, for the backoff to count. `own` is the key settings
+/// this app writes: the file's are checked against them.
+pub fn open(path: &Path, password: &str, own: &KdfParams) -> Result<Shared> {
     let file = fs::read(path).map_err(CoreError::io("read the shared file"))?;
     if file.len() < HEADER_LEN || &file[..MAGIC.len()] != MAGIC {
         return Err(unreadable());
@@ -96,7 +97,7 @@ pub fn open(path: &Path, password: &str) -> Result<Shared> {
         t_cost: cost(12),
         p_cost: cost(16),
     };
-    check_kdf(&kdf)?;
+    check_kdf(&kdf, own)?;
     let salt: [u8; SALT_LEN] = file[20..HEADER_LEN].try_into().expect("sixteen bytes");
     let key = derive_key(password, &salt, &kdf).map_err(|_| unreadable())?;
     let plain = crypto::open(&key, &file[..HEADER_LEN], &file[HEADER_LEN..])
@@ -107,8 +108,9 @@ pub fn open(path: &Path, password: &str) -> Result<Shared> {
     let json = plain.get(4..4 + length).ok_or_else(unreadable)?;
     let contents: Contents = serde_json::from_slice(json).map_err(|_| unreadable())?;
     let bytes = plain[4 + length..].to_vec();
-    let declared: u64 = contents.attachments.iter().map(|a| a.size).sum();
-    if declared != bytes.len() as u64 {
+    // Added with care: sizes that wrap around would pass for the bytes there are.
+    let declared = contents.attachments.iter().try_fold(0u64, |sum, a| sum.checked_add(a.size));
+    if declared != Some(bytes.len() as u64) {
         return Err(unreadable());
     }
     Ok(Shared { contents, bytes })
@@ -179,7 +181,7 @@ mod tests {
         assert!(!contains(&raw, b"not shared"));
 
         let mut receiver = Store::open(&d.path().join("b"), "b", None, device("b"), 0).unwrap();
-        let notes = take(&mut receiver, open(&path, "long password").unwrap(), 9).unwrap();
+        let notes = take(&mut receiver, open(&path, "long password", &TEST_KDF).unwrap(), 9).unwrap();
         assert_eq!(notes.len(), 2);
         let attachments = receiver.state().attachments;
         assert_eq!(attachments.len(), 2);
@@ -209,16 +211,37 @@ mod tests {
         assert_eq!(write(&store, &path, "short", &[], &TEST_KDF).unwrap_err().code, Code::Invalid);
         assert!(!path.exists());
         write(&store, &path, "long password", &[note("n", "x")], &TEST_KDF).unwrap();
-        assert_eq!(open(&path, "another password").err().unwrap().code, Code::WrongPassword);
+        assert_eq!(open(&path, "another password", &TEST_KDF).err().unwrap().code, Code::WrongPassword);
 
         let mut bytes = fs::read(&path).unwrap();
         // The header is part of what is authenticated.
         bytes[20] ^= 1;
         fs::write(&path, &bytes).unwrap();
-        assert_eq!(open(&path, "long password").err().unwrap().code, Code::WrongPassword);
+        assert_eq!(open(&path, "long password", &TEST_KDF).err().unwrap().code, Code::WrongPassword);
         fs::write(&path, b"WNSHARE1 and nothing else").unwrap();
-        assert_eq!(open(&path, "long password").err().unwrap().code, Code::Damaged);
+        assert_eq!(open(&path, "long password", &TEST_KDF).err().unwrap().code, Code::Damaged);
         fs::write(&path, b"something else entirely, long enough to hold a header").unwrap();
-        assert_eq!(open(&path, "long password").err().unwrap().code, Code::Damaged);
+        assert_eq!(open(&path, "long password", &TEST_KDF).err().unwrap().code, Code::Damaged);
+    }
+
+    #[test]
+    fn attachment_sizes_that_overflow_are_damage_and_not_a_crash() {
+        let d = tempfile::tempdir().unwrap();
+        let salt = [7u8; SALT_LEN];
+        let mut header = MAGIC.to_vec();
+        for cost in [TEST_KDF.m_cost, TEST_KDF.t_cost, TEST_KDF.p_cost] {
+            header.extend_from_slice(&cost.to_le_bytes());
+        }
+        header.extend_from_slice(&salt);
+        // Two sizes that add up, modulo 2^64, to the no bytes that follow.
+        let contents = br#"{"notes":[],"attachments":[{"id":"a","size":18446744073709551615},{"id":"b","size":1}]}"#;
+        let mut plain = (contents.len() as u32).to_le_bytes().to_vec();
+        plain.extend_from_slice(contents);
+        let key = derive_key("long password", &salt, &TEST_KDF).unwrap();
+        let mut file = header.clone();
+        file.extend(crypto::seal(&key, &header, &plain).unwrap());
+        let path = d.path().join("hostile.wnote");
+        fs::write(&path, file).unwrap();
+        assert_eq!(open(&path, "long password", &TEST_KDF).err().unwrap().code, Code::Damaged);
     }
 }

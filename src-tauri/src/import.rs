@@ -3,6 +3,7 @@
 //! the open vault. Nothing here understands the formats beyond finding the
 //! files in them.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek};
@@ -50,6 +51,42 @@ type Visit<'a> = &'a mut dyn FnMut(&str, u64, &mut dyn Read) -> Result<()>;
 
 /// A zip in a zip is unpacked, and one in that; no deeper.
 const MAX_NESTING: u8 = 3;
+
+/// The most one import takes in: its files once unpacked, and how many. An
+/// archive made to unpack into far more than it weighs stops here, not at a
+/// full disk: what is not text becomes attachments as it is read.
+pub const MAX_IMPORT_BYTES: u64 = 2 << 30;
+pub const MAX_IMPORT_FILES: u32 = 50_000;
+
+/// What is left of one import's allowance.
+pub struct Budget {
+    bytes: u64,
+    files: u32,
+    /// The bytes it started with: the most a zip inside the zip may unpack to.
+    whole: u64,
+}
+
+impl Budget {
+    pub fn new(bytes: u64, files: u32) -> Self {
+        Self {
+            bytes,
+            files,
+            whole: bytes,
+        }
+    }
+
+    /// One more file, of `bytes` kept.
+    fn spend(&mut self, bytes: u64) -> Result<()> {
+        if self.files == 0 || bytes > self.bytes {
+            return Err(CoreError::invalid(
+                "That export holds more than one import takes in (2 GB, 50,000 files). Import it in parts.",
+            ));
+        }
+        self.files -= 1;
+        self.bytes -= bytes;
+        Ok(())
+    }
+}
 
 fn unreadable() -> CoreError {
     CoreError::damaged("That export cannot be read: it is damaged or of another kind.")
@@ -129,7 +166,7 @@ fn each_in_folder(root: &Path, dir: &Path, visit: Visit) -> Result<()> {
     Ok(())
 }
 
-fn each_in_zip<R: Read + Seek>(reader: R, depth: u8, visit: Visit) -> Result<()> {
+fn each_in_zip<R: Read + Seek>(reader: R, depth: u8, budget: &RefCell<Budget>, visit: Visit) -> Result<()> {
     let mut archive = zip::ZipArchive::new(reader).map_err(|_| unreadable())?;
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).map_err(|_| unreadable())?;
@@ -147,8 +184,12 @@ fn each_in_zip<R: Read + Seek>(reader: R, depth: u8, visit: Visit) -> Result<()>
             // Notion puts a large export's parts in zips inside the zip.
             let io = CoreError::io("unpack the export");
             let mut inner = tempfile::tempfile().map_err(&io)?;
-            std::io::copy(&mut file, &mut inner).map_err(&io)?;
-            each_in_zip(inner, depth + 1, visit)?;
+            // Unpacked to disk before it is read, and only that far: its files
+            // are counted as they are read, the zip itself as one more file.
+            let whole = budget.borrow().whole;
+            let unpacked = std::io::copy(&mut (&mut file).take(whole + 1), &mut inner).map_err(&io)?;
+            budget.borrow_mut().spend(if unpacked > whole { u64::MAX } else { 0 })?;
+            each_in_zip(inner, depth + 1, budget, visit)?;
         } else {
             let size = file.size();
             visit(&relative, size, &mut file)?;
@@ -181,14 +222,14 @@ fn each_in_tar(file: fs::File, visit: Visit) -> Result<()> {
 }
 
 /// Visits every file of what was picked: a folder, or the archive `kind` comes in.
-fn each(path: &Path, kind: ImportKind, visit: Visit) -> Result<()> {
+fn each(path: &Path, kind: ImportKind, budget: &RefCell<Budget>, visit: Visit) -> Result<()> {
     let open = || fs::File::open(path).map_err(CoreError::io("open the export"));
     if path.is_dir() {
         each_in_folder(path, path, visit)
     } else if !path.is_file() {
         Err(CoreError::missing("That file or folder is not there any more."))
     } else if kind == ImportKind::Notion {
-        each_in_zip(open()?, 1, visit)
+        each_in_zip(open()?, 1, budget, visit)
     } else if kind == ImportKind::Joplin {
         each_in_tar(open()?, visit)
     } else {
@@ -196,14 +237,17 @@ fn each(path: &Path, kind: ImportKind, visit: Visit) -> Result<()> {
     }
 }
 
-/// At most `MAX_BLOB` bytes of `reader`; `None` when it holds more.
-fn bounded(reader: &mut dyn Read) -> Result<Option<Vec<u8>>> {
+/// At most `MAX_BLOB` bytes of `reader`, taken from the import's allowance;
+/// `None` when it holds more: a file that large is left out.
+fn bounded(reader: &mut dyn Read, budget: &RefCell<Budget>) -> Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_BLOB as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(CoreError::io("read a file of the export"))?;
-    Ok((bytes.len() <= MAX_BLOB).then_some(bytes))
+    let kept = (bytes.len() <= MAX_BLOB).then_some(bytes);
+    budget.borrow_mut().spend(kept.as_ref().map_or(0, |bytes| bytes.len() as u64))?;
+    Ok(kept)
 }
 
 /// Joplin's raw export describes each resource in an item of its own: the
@@ -227,8 +271,13 @@ fn joplin_resources(files: &[TextFile]) -> HashMap<String, (String, String)> {
 }
 
 pub fn read(store: &mut Store, path: &Path, kind: ImportKind, now: i64) -> Result<ImportSource> {
+    read_within(store, path, kind, now, Budget::new(MAX_IMPORT_BYTES, MAX_IMPORT_FILES))
+}
+
+pub fn read_within(store: &mut Store, path: &Path, kind: ImportKind, now: i64, budget: Budget) -> Result<ImportSource> {
+    let budget = RefCell::new(budget);
     if kind == ImportKind::Evernote {
-        return enex(store, path, now);
+        return enex(store, path, now, &budget);
     }
     let text: &[&str] = match kind {
         ImportKind::Notion => &["md", "csv"],
@@ -239,9 +288,9 @@ pub fn read(store: &mut Store, path: &Path, kind: ImportKind, now: i64) -> Resul
     let mut assets = Vec::new();
 
     // Text first: what names a Joplin resource is in an item read as text.
-    each(path, kind, &mut |relative, size, reader| {
+    each(path, kind, &budget, &mut |relative, size, reader| {
         if is_text(relative) && size <= MAX_BLOB as u64 {
-            if let Some(bytes) = bounded(reader)? {
+            if let Some(bytes) = bounded(reader, &budget)? {
                 files.push(TextFile {
                     path: relative.to_string(),
                     text: String::from_utf8_lossy(&bytes).into_owned(),
@@ -254,12 +303,12 @@ pub fn read(store: &mut Store, path: &Path, kind: ImportKind, now: i64) -> Resul
         ImportKind::Joplin => joplin_resources(&files),
         _ => HashMap::new(),
     };
-    each(path, kind, &mut |relative, size, reader| {
+    each(path, kind, &budget, &mut |relative, size, reader| {
         // A file over the limit is left out: an attachment cannot be that large.
         if is_text(relative) || size > MAX_BLOB as u64 {
             return Ok(());
         }
-        let Some(bytes) = bounded(reader)? else {
+        let Some(bytes) = bounded(reader, &budget)? else {
             return Ok(());
         };
         let file_name = relative.rsplit('/').next().unwrap_or(relative);
@@ -339,9 +388,11 @@ fn strip_resources(xml: &str) -> (String, Vec<Resource>) {
 
 /// Evernote: one file, the XML; each resource an attachment found by the
 /// MD5 of its bytes, which is how the notes' `<en-media hash="…">` names it.
-fn enex(store: &mut Store, path: &Path, now: i64) -> Result<ImportSource> {
+fn enex(store: &mut Store, path: &Path, now: i64, budget: &RefCell<Budget>) -> Result<ImportSource> {
     // shortcut: the whole export is read into memory before its resources are cut out, read it as a stream when exports outgrow memory.
-    let bytes = fs::read(path).map_err(CoreError::io("read the Evernote export"))?;
+    let io = CoreError::io("read the Evernote export");
+    budget.borrow_mut().spend(fs::metadata(path).map_err(&io)?.len())?;
+    let bytes = fs::read(path).map_err(&io)?;
     let (text, resources) = strip_resources(&String::from_utf8_lossy(&bytes));
     drop(bytes);
     let mut assets = Vec::new();
@@ -352,6 +403,7 @@ fn enex(store: &mut Store, path: &Path, now: i64) -> Result<ImportSource> {
         if resource.bytes.len() > MAX_BLOB || !seen.insert(hash.clone()) {
             continue;
         }
+        budget.borrow_mut().spend(0)?;
         let name = resource.file_name.filter(|n| !n.is_empty()).unwrap_or_else(|| hash.clone());
         let mime = resource.mime.filter(|m| !m.is_empty()).unwrap_or_else(|| mime_of(&name).to_string());
         let attachment = store.add_attachment(now, &name, &mime, &resource.bytes)?;
@@ -586,5 +638,40 @@ mod tests {
         let mut store = vault(d.path());
         let err = read(&mut store, &d.path().join("nowhere"), ImportKind::Markdown, 1).unwrap_err();
         assert_eq!(err.code, crate::error::Code::Missing);
+    }
+
+    #[test]
+    fn an_import_stops_at_its_allowance_of_files_and_of_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = vault(d.path());
+        let within = |store: &mut Store, path: &Path, kind, bytes, files| {
+            read_within(store, path, kind, 1, Budget::new(bytes, files)).map(|source| source.files.len() + source.assets.len())
+        };
+        let picked = d.path().join("Notes");
+        put(&picked, "a.md", b"0123456789");
+        put(&picked, "b.md", b"0123456789");
+        put(&picked, "c.png", b"0123456789");
+        assert_eq!(within(&mut store, &picked, ImportKind::Markdown, 30, 3).unwrap(), 3);
+        for (bytes, files) in [(29, 3), (30, 2)] {
+            let err = within(&mut store, &picked, ImportKind::Markdown, bytes, files).unwrap_err();
+            assert_eq!(err.code, crate::error::Code::Invalid);
+            assert!(err.message.contains("in parts"));
+        }
+
+        // A zip in a zip is not unpacked past what is left, however small it is packed.
+        let inner = zipped(&[("deep.md", &[b'x'; 4096])]);
+        let path = d.path().join("export.zip");
+        fs::write(&path, zipped(&[("part.zip", &inner)])).unwrap();
+        assert_eq!(within(&mut store, &path, ImportKind::Notion, 4096, 9).unwrap(), 1);
+        assert!(within(&mut store, &path, ImportKind::Notion, 4095, 9).is_err());
+        assert!(within(&mut store, &path, ImportKind::Notion, (inner.len() - 1) as u64, 9).is_err());
+        // The zip inside counts as a file each time it is unpacked: once for its text, once for the rest.
+        assert!(within(&mut store, &path, ImportKind::Notion, 4096, 2).is_err());
+
+        // An Evernote file's own size counts.
+        let enex = d.path().join("n.enex");
+        fs::write(&enex, "<en-export><note><title>One</title></note></en-export>").unwrap();
+        assert_eq!(within(&mut store, &enex, ImportKind::Evernote, 1 << 20, 9).unwrap(), 1);
+        assert!(within(&mut store, &enex, ImportKind::Evernote, 10, 9).is_err());
     }
 }

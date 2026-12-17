@@ -44,6 +44,7 @@ const COMMANDS: &[&str] = &[
     "set_content_protected",
     "capture_submit",
     "capture_cancel",
+    "quit",
 ];
 
 fn main() {

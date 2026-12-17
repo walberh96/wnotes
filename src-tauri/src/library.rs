@@ -4,13 +4,16 @@
 //! Plain functions over two folders and a `Session`, so all of it is tested
 //! without Tauri. `commands.rs` only wraps them.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::backup;
+use crate::clocks;
 use crate::crypto::{random_key, KdfParams, Key};
 use crate::device;
 use crate::disk::{self, with_suffix};
@@ -33,9 +36,22 @@ const LEGACY_NAME: &str = "My notes";
 const VAULTS_DIR: &str = "vaults";
 /// Beside the default folder: the vaults that live anywhere else.
 const REGISTRY_FILE: &str = "vaults.json";
-/// In the config folder: the ids of the vaults this computer has seen with a
-/// password. A description cannot talk one of them out of having it.
+/// In the config folder: the vaults this computer has seen with a password,
+/// each by its id and by the folder it was in. A description cannot talk one
+/// of them out of having it, nor pass another vault off in its folder.
 const PROTECTED_FILE: &str = "protected.json";
+/// In the config folder: by vault id, how many wrong passwords in a row and
+/// until when (Unix ms) the next try must wait.
+const ATTEMPTS_FILE: &str = "attempts.json";
+
+/// A vault this computer has seen with a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Seen {
+    id: String,
+    /// Empty: remembered by a build that kept the id alone.
+    #[serde(default)]
+    dir: String,
+}
 
 pub struct Library {
     /// `<data dir>/WNotes/`: the default `vaults/` folder, `vaults.json`,
@@ -114,6 +130,18 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// A folder as the memory of a vault's protection names it: resolved, so
+/// that a link to it or another spelling of its path is the same place.
+fn place(dir: &Path) -> String {
+    text(&fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()))
+}
+
+fn gave_password() -> CoreError {
+    CoreError::damaged(
+        "A password was given for this vault, and its description says it has none: the two disagree. If you expected a password here, do not open it: restore the vault's description or a backup.",
+    )
+}
+
 /// Reads what `dir` holds and describes it for the list. `cached` is what
 /// the list last knew of a vault outside the app's folder: all there is to
 /// show when its folder cannot be read.
@@ -175,24 +203,27 @@ fn look(dir: PathBuf, external: bool, cached: Option<&VaultEntry>) -> Found {
     Found { entry, dir, shape }
 }
 
+/// Copies a folder's files and folders. A link is left out: copying it
+/// would carry whatever it points at into the vault's new folder.
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for item in fs::read_dir(from)? {
+        let item = item?;
+        let (kind, target) = (item.file_type()?, to.join(item.file_name()));
+        if kind.is_dir() {
+            copy_tree(&item.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(item.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Moves a folder: a rename, or across disks a copy that removes the
 /// original only once the copy is whole.
 fn relocate(from: &Path, to: &Path) -> Result<()> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
-    }
-    fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-        fs::create_dir(to)?;
-        for item in fs::read_dir(from)? {
-            let item = item?;
-            let target = to.join(item.file_name());
-            if item.file_type()?.is_dir() {
-                copy_tree(&item.path(), &target)?;
-            } else {
-                fs::copy(item.path(), target)?;
-            }
-        }
-        Ok(())
     }
     let io = CoreError::io("move the vault");
     if let Err(e) = copy_tree(from, to) {
@@ -243,6 +274,7 @@ fn opened(
         entry,
         state,
         recovery_key,
+        warnings: vec![],
     }
 }
 
@@ -291,38 +323,120 @@ impl Library {
         self.save_registry(&entries)
     }
 
-    fn seen_protected(&self) -> Vec<String> {
-        fs::read(self.config.join(PROTECTED_FILE))
+    fn seen_protected(&self) -> Vec<Seen> {
+        let Ok(bytes) = fs::read(self.config.join(PROTECTED_FILE)) else {
+            return vec![];
+        };
+        serde_json::from_slice::<Vec<Seen>>(&bytes)
+            .or_else(|_| {
+                serde_json::from_slice::<Vec<String>>(&bytes).map(|ids| {
+                    ids.into_iter().map(|id| Seen { id, dir: String::new() }).collect()
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn save_protected(&self, seen: &[Seen]) -> Result<()> {
+        let json = serde_json::to_vec_pretty(seen).expect("ids serialize");
+        disk::write_atomic(&self.config.join(PROTECTED_FILE), &json)
+            .map_err(CoreError::io("note the vault's protection"))
+    }
+
+    /// Notes that this computer has seen the vault in `dir` with a password,
+    /// or, when the person removes it themselves, that it no longer has one.
+    fn remember_protected(&self, vault: &str, dir: &Path, protected: bool) -> Result<()> {
+        let mut seen = self.seen_protected();
+        let here = Seen {
+            id: vault.to_string(),
+            dir: place(dir),
+        };
+        let known = seen.iter().any(|s| s.id == here.id || s.dir == here.dir);
+        if (protected && seen.contains(&here)) || (!protected && !known) {
+            return Ok(());
+        }
+        seen.retain(|s| s.id != here.id && s.dir != here.dir);
+        if protected {
+            seen.push(here);
+        }
+        self.save_protected(&seen)
+    }
+
+    /// A vault that was deleted: its folder no longer holds one to remember.
+    /// By its folder alone: the id is whatever its description claimed.
+    fn forget_protected(&self, dir: &Path) -> Result<()> {
+        let (mut seen, here) = (self.seen_protected(), place(dir));
+        if !seen.iter().any(|s| s.dir == here) {
+            return Ok(());
+        }
+        seen.retain(|s| s.dir != here);
+        self.save_protected(&seen)
+    }
+
+    /// A vault the person moved is remembered where it now is.
+    fn follow_protected(&self, from: &str, to: &Path) -> Result<()> {
+        let mut seen = self.seen_protected();
+        if !seen.iter().any(|s| s.dir == from) {
+            return Ok(());
+        }
+        for s in seen.iter_mut().filter(|s| s.dir == from) {
+            s.dir = place(to);
+        }
+        self.save_protected(&seen)
+    }
+
+    /// What this computer remembers must still hold. A folder it knew with a
+    /// password holds that same vault, with its password; a vault it knew
+    /// with one has it wherever its folder went. Anything else was not done
+    /// by its owner here: the description was replaced.
+    fn refuse_downgrade(&self, dir: &Path, vault: &str, protected: bool) -> Result<()> {
+        let here = place(dir);
+        let replaced = self.seen_protected().iter().any(|s| {
+            if s.dir == here {
+                s.id != vault || !protected
+            } else {
+                s.id == vault && !protected
+            }
+        });
+        if replaced {
+            return Err(CoreError::damaged(
+                "This vault had a password on this computer, and its description now says it has none, or that it is another vault: the description and the data disagree. Restore the vault's description or a backup.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn attempts(&self) -> BTreeMap<String, (u32, i64)> {
+        fs::read(self.config.join(ATTEMPTS_FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
-    /// Notes that this computer has seen `vault` with a password, or, when
-    /// the person removes it themselves, that it no longer has one.
-    fn remember_protected(&self, vault: &str, protected: bool) -> Result<()> {
-        let mut seen = self.seen_protected();
-        if seen.iter().any(|id| id == vault) == protected {
-            return Ok(());
+    /// Checks a password or a recovery key of `what` (a vault's id) behind
+    /// that vault's own backoff, which is kept across restarts: quitting the
+    /// app does not buy another guess.
+    fn guarded<T>(&self, s: &mut Session, what: &str, check: impl FnOnce() -> Result<T>) -> Result<T> {
+        let mut kept = self.attempts();
+        if !s.knows(what) {
+            if let Some(&(failed, until)) = kept.get(what) {
+                s.recall(what, failed, u64::try_from(until - now_ms()).unwrap_or(0));
+            }
         }
-        seen.retain(|id| id != vault);
-        if protected {
-            seen.push(vault.to_string());
+        let result = s.guarded(what, check);
+        let now = match s.remaining_lockout() {
+            _ if s.failed_attempts == 0 => None,
+            left => Some((s.failed_attempts, now_ms() + left.map_or(0, |left| left.as_millis() as i64))),
+        };
+        if kept.get(what).copied() != now {
+            match now {
+                Some(now) => kept.insert(what.to_string(), now),
+                None => kept.remove(what),
+            };
+            let json = serde_json::to_vec_pretty(&kept).expect("attempts serialize");
+            disk::write_atomic(&self.config.join(ATTEMPTS_FILE), &json)
+                .map_err(CoreError::io("note the wrong password"))?;
         }
-        let json = serde_json::to_vec_pretty(&seen).expect("ids serialize");
-        disk::write_atomic(&self.config.join(PROTECTED_FILE), &json)
-            .map_err(CoreError::io("note the vault's protection"))
-    }
-
-    /// A vault this computer knew with a password that shows up without one
-    /// was not unprotected by its owner here: its description was replaced.
-    fn refuse_downgrade(&self, vault: &str) -> Result<()> {
-        if self.seen_protected().iter().any(|id| id == vault) {
-            return Err(CoreError::damaged(
-                "This vault had a password on this computer, and its description now says it has none: the description and the data disagree. Restore the vault's description or a backup.",
-            ));
-        }
-        Ok(())
+        result
     }
 
     fn scan(&self) -> Result<Vec<Found>> {
@@ -343,6 +457,18 @@ impl Library {
         }
         for cached in self.registry() {
             all.push(look(PathBuf::from(&cached.path), true, Some(&cached)));
+        }
+        // An id is one vault's. A later folder whose description claims one
+        // already listed (a description is whatever its folder's writers say)
+        // is not believed, and is named by its path: acting on it, to forget
+        // it or delete it, never reaches the vault whose id it took.
+        let mut claimed = std::collections::HashSet::from([LEGACY_ID.to_string()]);
+        for found in &mut all {
+            if !claimed.insert(found.entry.id.clone()) {
+                found.entry.id = text(&found.dir);
+                found.entry.status = VaultStatus::Damaged;
+                found.shape = Shape::Damaged;
+            }
         }
         all.sort_by_key(|f| f.entry.name.to_lowercase());
         let legacy = self.legacy_file();
@@ -413,7 +539,7 @@ impl Library {
         Ok((key, Slots { password, recovery }, shown))
     }
 
-    fn entry(&self, description: &Description, dir: &Path) -> VaultEntry {
+    pub fn entry(&self, description: &Description, dir: &Path) -> VaultEntry {
         VaultEntry {
             id: description.id.clone(),
             name: description.name.clone(),
@@ -438,7 +564,13 @@ impl Library {
         now: i64,
     ) -> Result<Opened> {
         let store = Store::open(dir, &entry.id, key, device::load(&self.config)?, now)?;
-        Ok(opened(s, store, entry, recovery_key))
+        // Told once: from here on, what the logs hold now is what was seen.
+        let warnings = store.cut_back_since(&clocks::load(&self.config, &entry.id));
+        clocks::save(&self.config, &entry.id, &store.marks())?;
+        Ok(Opened {
+            warnings,
+            ..opened(s, store, entry, recovery_key)
+        })
     }
 
     pub fn list(&self) -> Result<Vec<VaultEntry>> {
@@ -500,7 +632,7 @@ impl Library {
             self.register(&entry)?;
         }
         if entry.protected {
-            let _ = self.remember_protected(&entry.id, true);
+            self.remember_protected(&entry.id, &dir, true)?;
         }
         self.close(s);
         self.enter(s, entry, &dir, key, shown, description.created)
@@ -514,17 +646,17 @@ impl Library {
         let now = now_ms();
         match found.shape {
             Shape::Format2(description) => {
+                self.refuse_downgrade(&found.dir, &description.id, description.protected)?;
                 let key = match description.protection()? {
-                    None => {
-                        self.refuse_downgrade(&description.id)?;
-                        None
-                    }
+                    None if password.is_some() => return Err(gave_password()),
+                    None => None,
                     Some((kdf, slots)) => {
+                        keys::check_kdf(kdf, &self.kdf)?;
                         let password = password.ok_or_else(needs_password)?;
-                        let key = s.guarded(|| {
+                        let key = self.guarded(s, &description.id, || {
                             keys::open_with_password(&slots.password, password, kdf, &description.id)
                         })?;
-                        let _ = self.remember_protected(&description.id, true);
+                        self.remember_protected(&description.id, &found.dir, true)?;
                         Some(key)
                     }
                 };
@@ -562,6 +694,7 @@ impl Library {
         store.put_folders(now, &converted.folders)?;
         store.put_notes(now, &converted.notes)?;
         vault_json::write(dir, description)?;
+        store.describe_again();
         Ok(store)
     }
 
@@ -576,6 +709,11 @@ impl Library {
         password: Option<&str>,
         now: i64,
     ) -> Result<Opened> {
+        // A vault this computer knew in today's format never goes back to the old one.
+        self.refuse_downgrade(dir, &entry.id, false)?;
+        if !meta.protected && password.is_some() {
+            return Err(gave_password());
+        }
         let mut description = Description {
             format: vault_json::FORMAT,
             id: entry.id,
@@ -590,15 +728,14 @@ impl Library {
         let (store, shown) = if meta.protected {
             let password = password.ok_or_else(needs_password)?;
             let file = dir.join(format1::ENCRYPTED_FILE);
-            let converted = s.guarded(|| format1::read_encrypted(&file, password))?;
+            let converted = self.guarded(s, &description.id, || format1::read_encrypted(&file, password, &self.kdf))?;
             let (key, slots, shown) = self.protect(&description.id, password)?;
             description.kdf = Some(self.kdf);
             description.slots = Some(slots);
             let store = self.write_converted(dir, &description, Some(key), &converted, now)?;
-            let _ = self.remember_protected(&description.id, true);
+            self.remember_protected(&description.id, dir, true)?;
             (store, Some(shown))
         } else {
-            self.refuse_downgrade(&description.id)?;
             // Format 2 needs the old plain file's name. Moved aside first: a
             // conversion that stops here finds it under its new name.
             let (plain, kept) = (dir.join(format1::PLAIN_FILE), dir.join(format1::KEPT_PLAIN_FILE));
@@ -620,7 +757,7 @@ impl Library {
     fn convert_legacy(&self, s: &mut Session, password: Option<&str>, now: i64) -> Result<Opened> {
         let password = password.ok_or_else(needs_password)?;
         let file = self.legacy_file();
-        let converted = s.guarded(|| format1::read_encrypted(&file, password))?;
+        let converted = self.guarded(s, LEGACY_ID, || format1::read_encrypted(&file, password, &self.kdf))?;
 
         let taken = self.names(None)?;
         let name = (1..)
@@ -643,7 +780,7 @@ impl Library {
             slots: Some(slots),
         };
         let store = self.write_converted(&dir, &description, Some(key), &converted, now)?;
-        let _ = self.remember_protected(&description.id, true);
+        self.remember_protected(&description.id, &dir, true)?;
         let kept = dir.join(format1::ENCRYPTED_FILE);
         let _ = fs::rename(with_suffix(&file, "bak"), with_suffix(&kept, "bak"));
         let _ = fs::rename(&file, &kept);
@@ -670,8 +807,10 @@ impl Library {
             _ => return Err(no_key()),
         };
         let vault = description.id.clone();
+        self.refuse_downgrade(&found.dir, &vault, description.protected)?;
         let (kdf, slots) = description.protection()?.ok_or_else(no_key)?;
-        let key = s.guarded(|| keys::open_with_recovery_key(&slots.recovery, recovery_key, kdf, &vault))?;
+        keys::check_kdf(kdf, &self.kdf)?;
+        let key = self.guarded(s, &vault, || keys::open_with_recovery_key(&slots.recovery, recovery_key, kdf, &vault))?;
 
         let (recovery, shown) = keys::recovery_slot(&key, &self.kdf, &vault)?;
         let password = keys::password_slot(&key, new_password, &self.kdf, &vault)?;
@@ -679,7 +818,7 @@ impl Library {
         description.slots = Some(Slots { password, recovery });
         vault_json::write(&found.dir, &description)?;
         format1::remove_kept(&found.dir)?;
-        let _ = self.remember_protected(&vault, true);
+        self.remember_protected(&vault, &found.dir, true)?;
         self.enter(s, found.entry, &found.dir, Some(key), Some(shown), now_ms())
     }
 
@@ -688,6 +827,10 @@ impl Library {
     /// not keep the vault from closing.
     pub fn close(&self, s: &mut Session) {
         let dir = s.current().map(|open| open.dir().to_path_buf());
+        if let Some(open) = s.current() {
+            // Not kept from closing by it: the marks of the last open still stand.
+            let _ = clocks::save(&self.config, open.vault_id(), &open.marks());
+        }
         s.close();
         if let Some(dir) = dir {
             let _ = self.back_up_if_due(&dir, now_ms());
@@ -752,10 +895,12 @@ impl Library {
             return Err(CoreError::invalid("Close the vault before restoring a backup of it."));
         }
         backup::restore(&root, &chosen, &target, now_ms())?;
-        let restored = look(target, external, None).entry;
+        let restored = look(target.clone(), external, None).entry;
         // The person put this description here themselves: it is what this
         // computer now knows of the vault's protection.
-        self.remember_protected(&restored.id, restored.protected)?;
+        self.remember_protected(&restored.id, &target, restored.protected)?;
+        // And its logs are older than the ones this computer last read, by their owner's doing.
+        clocks::forget(&self.config, &restored.id)?;
         if external {
             self.register(&restored)?;
         }
@@ -832,14 +977,21 @@ impl Library {
                 description.kdf = Some(self.kdf);
                 description.slots = Some(slots);
                 s.store()?.recode(Some(key), || vault_json::write(&dir, &description))?;
-                let _ = self.remember_protected(&id, true);
+                self.remember_protected(&id, &dir, true)?;
+                // The copies of before are clear text: they go, and a backup
+                // of the vault as it now is takes the place of those that went.
+                let backups = self.backups_root();
+                if backup::drop_clear_copies(&backups, &id, &dir)? {
+                    backup::create(&dir, &backups, now_ms())?;
+                }
                 shown = Some(recovery);
             }
             (Some((kdf, slots)), next) => {
+                keys::check_kdf(&kdf, &self.kdf)?;
                 let current = current.ok_or_else(|| {
                     CoreError::new(Code::WrongPassword, "Enter the current password.")
                 })?;
-                let key = s.guarded(|| keys::open_with_password(&slots.password, current, &kdf, &id))?;
+                let key = self.guarded(s, &id, || keys::open_with_password(&slots.password, current, &kdf, &id))?;
                 match next {
                     Some(next) => {
                         description.slots = Some(Slots {
@@ -847,6 +999,7 @@ impl Library {
                             recovery: slots.recovery,
                         });
                         vault_json::write(&dir, &description)?;
+                        s.store()?.describe_again();
                     }
                     None => {
                         description.protected = false;
@@ -854,7 +1007,7 @@ impl Library {
                         description.slots = None;
                         // First, or the vault its owner just unprotected
                         // would be refused at the next open.
-                        self.remember_protected(&id, false)?;
+                        self.remember_protected(&id, &dir, false)?;
                         s.store()?.recode(None, || vault_json::write(&dir, &description))?;
                     }
                 }
@@ -884,13 +1037,15 @@ impl Library {
             .protection()?
             .map(|(kdf, slots)| (*kdf, slots.clone()))
             .ok_or_else(|| CoreError::invalid("Only a vault with a password has a recovery key."))?;
-        let key = s.guarded(|| keys::open_with_password(&slots.password, password, &kdf, &id))?;
+        keys::check_kdf(&kdf, &self.kdf)?;
+        let key = self.guarded(s, &id, || keys::open_with_password(&slots.password, password, &kdf, &id))?;
         let (recovery, shown) = keys::recovery_slot(&key, &kdf, &id)?;
         description.slots = Some(Slots {
             password: slots.password,
             recovery,
         });
         vault_json::write(&dir, &description)?;
+        s.store()?.describe_again();
         Ok(shown)
     }
 
@@ -950,7 +1105,9 @@ impl Library {
                 name.to_string_lossy()
             )));
         }
+        let was = place(&found.dir);
         relocate(&found.dir, &target)?;
+        self.follow_protected(&was, &target)?;
         if found.entry.external {
             self.unregister(&found.entry.path)?;
         }
@@ -985,7 +1142,8 @@ impl Library {
         if s.current().is_some_and(|open| open.dir() == found.dir) {
             s.discard();
         }
-        let _ = self.remember_protected(&found.entry.id, false);
+        self.forget_protected(&found.dir)?;
+        clocks::forget(&self.config, &found.entry.id)?;
         let io = CoreError::io("delete the vault");
         match found.shape {
             Shape::Legacy => {
@@ -1440,14 +1598,22 @@ pub(crate) mod tests {
         let mut s = Session::default();
         let id = lib.create(&mut s, new("Work", None)).unwrap().entry.id;
         put(&mut s, &[note("n", "plain then")]);
-        let made = lib.backup_now(&mut s).unwrap();
+        let plain = lib.backup_now(&mut s).unwrap();
+        // A password is added: the backup in clear text gives way to one of the vault as it now is.
         lib.set_password(&mut s, None, Some("long password")).unwrap();
+        let sealed = lib.list_backups();
+        assert_eq!(sealed.len(), 1);
+        assert_ne!(sealed[0].id, plain.id);
+        lib.set_password(&mut s, Some("long password"), None).unwrap();
         lib.close(&mut s);
 
-        // Known here as protected, the vault comes back without a password
-        // because the person restored it so: it opens.
-        assert!(!lib.restore_backup(&s, &made.id).unwrap().protected);
-        assert_eq!(titles(&lib.open(&mut s, &id, None).unwrap()), vec!["plain then"]);
+        // Known here without a password, the vault comes back with one
+        // because the person restored it so: it opens, and is remembered so.
+        assert!(lib.restore_backup(&s, &sealed[0].id).unwrap().protected);
+        assert_eq!(titles(&lib.open(&mut s, &id, Some("long password")).unwrap()), vec!["plain then"]);
+        lib.close(&mut s);
+        strip_protection(&lib.root().join(&id));
+        assert_eq!(code(lib.open(&mut s, &id, None)), Code::Damaged);
     }
 
     #[test]
@@ -1898,6 +2064,8 @@ pub(crate) mod tests {
             assert_eq!(opened.state.notes.len(), 2);
             fs::remove_file(dir.join(vault_json::FILE)).unwrap();
             fs::rename(dir.join(format1::KEPT_META_FILE), dir.join(format1::META_FILE)).unwrap();
+            // A conversion that stopped there had not yet noted the vault's protection.
+            let _ = fs::remove_file(lib.config.join(PROTECTED_FILE));
 
             let again = lib.open(&mut s, "old", password).unwrap();
             assert_converted(&again.state.folders, &again.state.notes);
@@ -1993,5 +2161,481 @@ pub(crate) mod tests {
         assert_eq!(folder_name("...", "id"), "id");
         assert_eq!(folder_name("nul", "id"), "id");
         assert_eq!(folder_name("CON.txt", "id"), "id");
+    }
+
+    /// A log in clear text, as anyone who can write to the folder can make
+    /// one: a note under a made-up computer's name.
+    fn forge_log(dir: &Path, vault: &str, title: &str) {
+        let frame = crate::log::Frame {
+            clock: 1,
+            kind: "note".into(),
+            id: "forged".into(),
+            data: serde_json::json!({ "title": title }),
+            ..Default::default()
+        };
+        let mut bytes = crate::log::header(vault, "attacker");
+        bytes.extend(crate::log::encode(None, vault, "attacker", 0, &frame).unwrap());
+        fs::create_dir_all(dir.join(LOG_DIR)).unwrap();
+        fs::write(dir.join(LOG_DIR).join("attacker.wnl"), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_remembered_vault_is_not_talked_out_of_its_password_by_another_id() {
+        let (d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Work", Some("long password"))).unwrap().entry.id;
+        put(&mut s, &[note("n", "secret")]);
+        lib.close(&mut s);
+        let dir = lib.root().join(&id);
+
+        // The description says "no password" under another id, the sealed
+        // logs are gone and a forged plain one is in their place.
+        let mut description = vault_json::read(&dir).unwrap();
+        description.id = "00000000-aaaa-4bbb-8ccc-000000000000".into();
+        vault_json::write(&dir, &description).unwrap();
+        strip_protection(&dir);
+        fs::rename(dir.join(LOG_DIR), d.path().join("hidden")).unwrap();
+        forge_log(&dir, &description.id, "forged");
+
+        let listed = lib.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        let err = lib.open(&mut s, &listed[0].id, None).unwrap_err();
+        assert_eq!(err.code, Code::Damaged);
+        assert!(err.message.contains("disagree"));
+        assert!(!s.is_open());
+
+        // Another vault with a password in that folder is not the one known there either.
+        description.protected = true;
+        vault_json::write(&dir, &description).unwrap();
+        assert_eq!(code(lib.open(&mut s, &description.id, Some("long password"))), Code::Damaged);
+    }
+
+    #[test]
+    fn a_remembered_vault_outside_the_apps_folder_does_not_convert_as_format_1() {
+        let (d, lib) = library();
+        let synced = d.path().join("Synced");
+        fs::create_dir_all(&synced).unwrap();
+        let mut s = Session::default();
+        let outside = NewVault {
+            dir: Some(&synced),
+            ..new("Work", Some("long password"))
+        };
+        lib.create(&mut s, outside).unwrap();
+        put(&mut s, &[note("n", "secret")]);
+        lib.close(&mut s);
+        let dir = synced.join("Work");
+
+        // Dressed as an older, unprotected vault: its id is now its folder's name.
+        fs::write(dir.join(vault_json::FILE), br#"{"folders":[],"notes":[{"id":"x","folder":null,"kind":"note","title":"forged"}]}"#).unwrap();
+        fs::write(dir.join(format1::META_FILE), br#"{"name":"Work","protected":false}"#).unwrap();
+        let listed = lib.list().unwrap();
+        assert_eq!((listed[0].id.as_str(), listed[0].protected), ("Work", false));
+        let err = lib.open(&mut s, "Work", None).unwrap_err();
+        assert_eq!(err.code, Code::Damaged);
+        assert!(!s.is_open());
+        // Nothing was converted: the sealed log is where it was.
+        assert!(!contains(&logs(&dir), b"forged"));
+    }
+
+    #[test]
+    fn sealed_logs_cut_to_look_unfinished_still_give_a_swapped_description_away() {
+        let (d, lib) = library();
+        let synced = d.path().join("Synced");
+        fs::create_dir_all(&synced).unwrap();
+        let mut s = Session::default();
+        let outside = NewVault {
+            dir: Some(&synced),
+            ..new("Work", Some("long password"))
+        };
+        let id = lib.create(&mut s, outside).unwrap().entry.id;
+        put(&mut s, &[note("n", "secret")]);
+        lib.close(&mut s);
+        let dir = synced.join("Work");
+
+        strip_protection(&dir);
+        // Each sealed log's first frame is given a length past the end of the file.
+        for item in fs::read_dir(dir.join(LOG_DIR)).unwrap() {
+            let path = item.unwrap().path();
+            let mut bytes = fs::read(&path).unwrap();
+            let first = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
+            bytes[first..first + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            fs::write(&path, &bytes).unwrap();
+        }
+        forge_log(&dir, &id, "forged");
+        let sealed = logs(&dir);
+
+        // A computer that never saw this vault.
+        let stranger = Library {
+            home: d.path().join("another computer"),
+            config: d.path().join("another computer's config"),
+            kdf: TEST_KDF,
+        };
+        let entry = stranger.add(&dir).unwrap();
+        assert!(!entry.protected);
+        let err = stranger.open(&mut s, &entry.id, None).unwrap_err();
+        assert_eq!(err.code, Code::Damaged);
+        assert!(err.message.contains("disagree"));
+        assert_eq!(logs(&dir), sealed);
+    }
+
+    #[test]
+    fn a_log_headed_for_another_vault_stops_an_open_without_a_password() {
+        let (_d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Scratch", None)).unwrap().entry.id;
+        lib.close(&mut s);
+        let dir = lib.root().join(&id);
+        // What a swapped description leaves behind: logs that name the vault it replaced.
+        forge_log(&dir, "the vault this folder held before", "left behind");
+        let err = lib.open(&mut s, &id, None).unwrap_err();
+        assert_eq!(err.code, Code::Damaged);
+        assert!(err.message.contains("disagree"));
+    }
+
+    #[test]
+    fn a_password_given_for_a_vault_that_says_it_has_none_is_refused() {
+        let (_d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Scratch", None)).unwrap().entry.id;
+        lib.close(&mut s);
+        // The page asked for a password because the list said so a moment ago.
+        let err = lib.open(&mut s, &id, Some("long password")).unwrap_err();
+        assert_eq!(err.code, Code::Damaged);
+        assert!(!s.is_open());
+        lib.open(&mut s, &id, None).unwrap();
+    }
+
+    #[test]
+    fn a_vault_the_person_moved_is_remembered_where_it_now_is() {
+        let (d, lib) = library();
+        let elsewhere = d.path().join("Elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Work", Some("long password"))).unwrap().entry.id;
+        lib.close(&mut s);
+        lib.move_vault(&s, &id, &elsewhere).unwrap();
+        let dir = elsewhere.join(&id);
+
+        let mut description = vault_json::read(&dir).unwrap();
+        description.id = "another id".into();
+        vault_json::write(&dir, &description).unwrap();
+        strip_protection(&dir);
+        fs::remove_dir_all(dir.join(LOG_DIR)).ok();
+        assert_eq!(code(lib.open(&mut s, "another id", None)), Code::Damaged);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_where_a_temp_file_would_go_is_never_written_through() {
+        use std::os::unix::fs::symlink;
+        let (d, lib) = library();
+        let synced = d.path().join("Synced");
+        fs::create_dir_all(&synced).unwrap();
+        let (theirs, also_theirs) = (d.path().join("their file"), d.path().join("their other file"));
+        fs::write(&theirs, "the person's own").unwrap();
+        fs::write(&also_theirs, "the person's own").unwrap();
+        let mut s = Session::default();
+        let outside = NewVault {
+            dir: Some(&synced),
+            ..new("Work", Some("long password"))
+        };
+        let id = lib.create(&mut s, outside).unwrap().entry.id;
+        put(&mut s, &[note("n", "one")]);
+        lib.close(&mut s);
+        let dir = synced.join("Work");
+        let log = fs::read_dir(dir.join(LOG_DIR)).unwrap().next().unwrap().unwrap().path();
+
+        // Whoever syncs the folder plants links beside the files the core rewrites.
+        symlink(&theirs, dir.join("vault.json.tmp")).unwrap();
+        symlink(&also_theirs, disk::with_suffix(&log, "tmp")).unwrap();
+
+        let recolored = VaultPatch {
+            color: Some(Hue::Mint),
+            ..VaultPatch::default()
+        };
+        lib.describe(&id, recolored).unwrap();
+        // Three revisions in a moment: closing compacts the log.
+        lib.open(&mut s, &id, Some("long password")).unwrap();
+        for title in ["two", "three", "four"] {
+            put(&mut s, &[note("n", title)]);
+        }
+        lib.close(&mut s);
+
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "the person's own");
+        assert_eq!(fs::read_to_string(&also_theirs).unwrap(), "the person's own");
+        assert!(fs::symlink_metadata(dir.join(vault_json::FILE)).unwrap().is_file());
+        assert_eq!(vault_json::read(&dir).unwrap().color, Hue::Mint);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_description_a_log_or_a_blob_that_is_a_link_is_not_read() {
+        use std::os::unix::fs::symlink;
+        let (d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Scratch", None)).unwrap().entry.id;
+        put(&mut s, &[note("n", "one")]);
+        let blob = s.store().unwrap().add_attachment(now_ms(), "a.txt", "text/plain", b"attached").unwrap();
+        lib.close(&mut s);
+        let dir = lib.root().join(&id);
+        let aside = d.path().join("aside");
+        fs::create_dir_all(&aside).unwrap();
+
+        // The attachment's file is a link to a file elsewhere: its bytes are not served.
+        let file = dir.join(BLOB_DIR).join(&blob.id);
+        fs::rename(&file, aside.join("blob")).unwrap();
+        symlink(aside.join("blob"), &file).unwrap();
+        lib.open(&mut s, &id, None).unwrap();
+        assert!(s.store().unwrap().attachment(&blob.id).is_err());
+        lib.close(&mut s);
+
+        // Another computer's log is a link: the vault does not open on what it points at.
+        symlink(aside.join("blob"), dir.join(LOG_DIR).join("other.wnl")).unwrap();
+        assert_eq!(code(lib.open(&mut s, &id, None)), Code::Io);
+        fs::remove_file(dir.join(LOG_DIR).join("other.wnl")).unwrap();
+        lib.open(&mut s, &id, None).unwrap();
+        lib.close(&mut s);
+
+        // The description is a link: the folder is not a vault the list can describe.
+        fs::rename(dir.join(vault_json::FILE), aside.join("vault.json")).unwrap();
+        symlink(aside.join("vault.json"), dir.join(vault_json::FILE)).unwrap();
+        assert_eq!(lib.list().unwrap()[0].status, VaultStatus::Damaged);
+    }
+
+    #[test]
+    fn a_description_or_a_log_past_its_size_limit_is_not_read() {
+        let (_d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Scratch", None)).unwrap().entry.id;
+        lib.close(&mut s);
+        let dir = lib.root().join(&id);
+
+        // A file of that length holding nothing: the limit is on what the folder claims.
+        fs::create_dir_all(dir.join(LOG_DIR)).unwrap();
+        let huge = fs::File::create(dir.join(LOG_DIR).join("other.wnl")).unwrap();
+        huge.set_len(disk::MAX_LOG + 1).unwrap();
+        assert_eq!(code(lib.open(&mut s, &id, None)), Code::Io);
+        drop(huge);
+        fs::remove_file(dir.join(LOG_DIR).join("other.wnl")).unwrap();
+
+        let mut description = fs::read(dir.join(vault_json::FILE)).unwrap();
+        description.resize(disk::MAX_DESCRIPTION as usize + 1, b' ');
+        fs::write(dir.join(vault_json::FILE), description).unwrap();
+        assert_eq!(lib.list().unwrap()[0].status, VaultStatus::Damaged);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_a_vault_across_disks_copies_no_link() {
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("from"), d.path().join("to"));
+        fs::create_dir_all(from.join(BLOB_DIR)).unwrap();
+        fs::write(from.join(vault_json::FILE), "{}").unwrap();
+        fs::write(d.path().join("their file"), "the person's own").unwrap();
+        std::os::unix::fs::symlink(d.path().join("their file"), from.join(BLOB_DIR).join("planted")).unwrap();
+        copy_tree(&from, &to).unwrap();
+        assert!(to.join(vault_json::FILE).exists());
+        assert!(fs::symlink_metadata(to.join(BLOB_DIR).join("planted")).is_err());
+    }
+
+    /// Two computers and a vault in a folder both of them sync.
+    fn two_computers(d: &Path) -> (Library, Library, PathBuf) {
+        let computer = |who: &str| Library {
+            home: d.join(who).join("WNotes"),
+            config: d.join(who).join("config"),
+            kdf: TEST_KDF,
+        };
+        let synced = d.join("Synced");
+        fs::create_dir_all(&synced).unwrap();
+        (computer("a"), computer("b"), synced)
+    }
+
+    #[test]
+    fn a_computer_with_the_vault_open_stops_writing_once_another_sets_a_password() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, synced) = two_computers(d.path());
+        let (mut sa, mut sb) = (Session::default(), Session::default());
+        let shared = NewVault {
+            dir: Some(&synced),
+            ..new("Shared", None)
+        };
+        let id = a.create(&mut sa, shared).unwrap().entry.id;
+        put(&mut sa, &[note("n1", "written on A")]);
+        let dir = synced.join("Shared");
+        // B opens the vault, to which it has written nothing yet, and leaves it open.
+        b.add(&dir).unwrap();
+        b.open(&mut sb, &id, None).unwrap();
+
+        a.set_password(&mut sa, None, Some("long password")).unwrap();
+        a.close(&mut sa);
+
+        // B's next save would be clear text in a vault that now has a password.
+        let refused = sb.store().unwrap().put_notes(now_ms(), &[note("n2", "written on B")]).unwrap_err();
+        assert_eq!(refused.code, Code::Io);
+        assert!(refused.message.contains("open it again"));
+        assert!(!contains(&logs(&dir), b"written on B"));
+        b.close(&mut sb);
+        // Opened again with the password, B writes as the vault now asks.
+        b.open(&mut sb, &id, Some("long password")).unwrap();
+        put(&mut sb, &[note("n2", "written on B")]);
+        assert!(!contains(&logs(&dir), b"written on B"));
+        b.close(&mut sb);
+        assert_eq!(titles(&a.open(&mut sa, &id, Some("long password")).unwrap()), vec!["written on A", "written on B"]);
+    }
+
+    #[test]
+    fn a_log_cut_back_or_gone_is_told_once_and_the_vault_still_opens() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, synced) = two_computers(d.path());
+        let (mut sa, mut sb) = (Session::default(), Session::default());
+        let shared = NewVault {
+            dir: Some(&synced),
+            ..new("Shared", Some("long password"))
+        };
+        let id = a.create(&mut sa, shared).unwrap().entry.id;
+        a.close(&mut sa);
+        let dir = synced.join("Shared");
+        b.add(&dir).unwrap();
+        b.open(&mut sb, &id, Some("long password")).unwrap();
+        put(&mut sb, &[note("n1", "one")]);
+        let early = logs(&dir);
+        put(&mut sb, &[note("n2", "the correction that matters")]);
+        b.close(&mut sb);
+        let log = fs::read_dir(dir.join(LOG_DIR)).unwrap().next().unwrap().unwrap().path();
+
+        // A reads it all, and remembers how far B's log went.
+        let whole = a.open(&mut sa, &id, Some("long password")).unwrap();
+        assert_eq!((titles(&whole).len(), whole.warnings.len()), (2, 0));
+        a.close(&mut sa);
+
+        // Whoever syncs the folder puts B's log back as it was earlier.
+        fs::write(&log, early).unwrap();
+        let cut = a.open(&mut sa, &id, Some("long password")).unwrap();
+        assert_eq!(titles(&cut), vec!["one"]);
+        assert_eq!(cut.warnings.len(), 1);
+        assert!(cut.warnings[0].contains("ends earlier"), "{}", cut.warnings[0]);
+        a.close(&mut sa);
+        // Told once: what is there is what this computer now knows.
+        assert!(a.open(&mut sa, &id, Some("long password")).unwrap().warnings.is_empty());
+        a.close(&mut sa);
+
+        // And then removes it.
+        fs::remove_file(&log).unwrap();
+        let gone = a.open(&mut sa, &id, Some("long password")).unwrap();
+        assert!(gone.state.notes.is_empty());
+        assert!(gone.warnings[0].contains("no longer in its folder"), "{}", gone.warnings[0]);
+    }
+
+    #[test]
+    fn adding_a_password_leaves_no_copy_of_the_vault_in_clear_text() {
+        let (_d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Journal", None)).unwrap().entry.id;
+        put(&mut s, &[note("n", "written before the password")]);
+        lib.close(&mut s); // the day's backup
+        let made = lib.list_backups();
+        assert_eq!(made.len(), 1);
+        // A restore sets what it replaced aside, beside the vault.
+        lib.restore_backup(&s, &made[0].id).unwrap();
+        let beside = |root: &Path| -> usize {
+            fs::read_dir(root).unwrap().filter(|e| backup::is_set_aside(&e.as_ref().unwrap().file_name().to_string_lossy())).count()
+        };
+        assert_eq!(beside(&lib.root()), 1);
+
+        lib.open(&mut s, &id, None).unwrap();
+        lib.set_password(&mut s, None, Some("long password")).unwrap();
+        lib.close(&mut s);
+
+        fn bytes_under(dir: &Path) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            for item in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = item.path();
+                bytes.extend(if path.is_dir() { bytes_under(&path) } else { fs::read(&path).unwrap_or_default() });
+            }
+            bytes
+        }
+        assert!(!contains(&bytes_under(&lib.backups_root()), b"written before the password"));
+        assert!(!contains(&bytes_under(&lib.root()), b"written before the password"));
+        assert_eq!(beside(&lib.root()), 0);
+        // A backup of the vault as it now is took their place.
+        let backups = lib.list_backups();
+        assert_eq!(backups.len(), 1);
+        assert_ne!(backups[0].id, made[0].id);
+    }
+
+    #[test]
+    fn a_second_folder_that_claims_a_listed_id_is_damaged_and_acted_on_alone() {
+        let (d, lib) = library();
+        let synced = d.path().join("Synced");
+        fs::create_dir_all(&synced).unwrap();
+        let mut s = Session::default();
+        let diary = lib.create(&mut s, new("Diary", Some("long password"))).unwrap().entry.id;
+        let outside = NewVault {
+            dir: Some(&synced),
+            ..new("Shared with me", None)
+        };
+        lib.create(&mut s, outside).unwrap();
+        lib.close(&mut s);
+        let hostile = synced.join("Shared with me");
+        // Whoever writes to the synced folder gives their vault the diary's id.
+        let mut description = vault_json::read(&hostile).unwrap();
+        description.id = diary.clone();
+        vault_json::write(&hostile, &description).unwrap();
+
+        let listed = lib.list().unwrap();
+        assert_eq!(listed.len(), 2);
+        let second = listed.iter().find(|v| v.external).unwrap();
+        assert_eq!(second.status, VaultStatus::Damaged);
+        assert_ne!(second.id, diary);
+        // Deleting it takes it off the list and leaves the diary alone.
+        lib.delete(&mut s, &second.id).unwrap();
+        assert!(lib.root().join(&diary).join(vault_json::FILE).exists());
+        assert_eq!(lib.list().unwrap().len(), 1);
+        lib.open(&mut s, &diary, Some("long password")).unwrap();
+    }
+
+    #[test]
+    fn wrong_passwords_are_counted_per_vault_and_outlive_a_restart() {
+        let (_d, lib) = library();
+        let mut s = Session::default();
+        let target = lib.create(&mut s, new("Target", Some("long password"))).unwrap().entry.id;
+        let mine = lib.create(&mut s, new("Mine", Some("the guesser's own"))).unwrap().entry.id;
+        lib.close(&mut s);
+
+        assert_eq!(code(lib.open(&mut s, &target, Some("first guess"))), Code::WrongPassword);
+        // A vault whose password the guesser knows opens, and resets nothing of the other's.
+        lib.open(&mut s, &mine, Some("the guesser's own")).unwrap();
+        assert_eq!(code(lib.open(&mut s, &target, Some("second guess"))), Code::TooManyAttempts);
+        s.locked_until = None;
+        assert_eq!(code(lib.open(&mut s, &target, Some("second guess"))), Code::WrongPassword);
+        assert_eq!(s.failed_attempts, 2);
+
+        // The app is started again: the count and the wait are still there.
+        let mut restarted = Session::default();
+        let refused = lib.open(&mut restarted, &target, Some("third guess")).unwrap_err();
+        assert_eq!(refused.code, Code::TooManyAttempts);
+        assert_eq!(restarted.failed_attempts, 2);
+        // The other vault is not held back by it, and the right password clears the count.
+        lib.open(&mut restarted, &mine, Some("the guesser's own")).unwrap();
+        restarted.locked_until = None;
+        lib.open(&mut restarted, &target, Some("third guess")).unwrap_err();
+        restarted.locked_until = None;
+        lib.open(&mut restarted, &target, Some("long password")).unwrap();
+        let mut again = Session::default();
+        assert_eq!(code(lib.open(&mut again, &target, Some("a guess"))), Code::WrongPassword);
+        assert_eq!(again.failed_attempts, 1);
+    }
+
+    #[test]
+    fn a_vault_whose_protection_cannot_be_noted_does_not_open_as_if_it_had_been() {
+        let (_d, lib) = library();
+        let mut s = Session::default();
+        let id = lib.create(&mut s, new("Work", Some("long password"))).unwrap().entry.id;
+        lib.close(&mut s);
+        // The note of it is lost, and cannot be written again.
+        fs::remove_file(lib.config.join(PROTECTED_FILE)).unwrap();
+        fs::create_dir(lib.config.join(PROTECTED_FILE)).unwrap();
+        assert_eq!(code(lib.open(&mut s, &id, Some("long password"))), Code::Io);
+        assert!(!s.is_open());
     }
 }

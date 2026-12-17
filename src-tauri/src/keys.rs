@@ -15,9 +15,15 @@ pub const WRONG_RECOVERY_KEY: &str = "That recovery key does not open this vault
 /// Crockford's base32: no I, L, O or U, so a key read aloud is not misheard.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/// Argon2 asked for more than this is a `vault.json` someone edited to stall the app.
-const MAX_M_COST: u32 = 1 << 21;
-const MAX_T_COST: u32 = 64;
+/// Argon2 asked for more than this (1 GiB, ten passes) is a `vault.json`
+/// someone edited to stall the app; for less than the floor, one edited to
+/// make a password cheap to guess. The floor is the least OWASP gives for
+/// Argon2id, under everything the app has ever written.
+const MAX_M_COST: u32 = 1 << 20;
+const MAX_T_COST: u32 = 10;
+const MAX_P_COST: u32 = 16;
+const MIN_M_COST: u32 = 19 * 1024;
+const MIN_T_COST: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slot {
@@ -58,12 +64,16 @@ fn kdf_error() -> CoreError {
 }
 
 /// The parameters come from a file anyone could have edited: checked before
-/// Argon2 is asked for that much memory.
-pub fn check_kdf(kdf: &KdfParams) -> Result<()> {
-    if kdf.m_cost > MAX_M_COST || kdf.t_cost > MAX_T_COST {
-        return Err(kdf_error());
+/// Argon2 is asked for that much memory. `own` is what this app writes:
+/// nothing under it is taken, or under the floor when that is less (which
+/// only a test's cheap settings are).
+pub fn check_kdf(kdf: &KdfParams, own: &KdfParams) -> Result<()> {
+    let memory = MIN_M_COST.min(own.m_cost)..=MAX_M_COST;
+    let passes = MIN_T_COST.min(own.t_cost)..=MAX_T_COST;
+    if memory.contains(&kdf.m_cost) && passes.contains(&kdf.t_cost) && (1..=MAX_P_COST).contains(&kdf.p_cost) {
+        return Ok(());
     }
-    Ok(())
+    Err(kdf_error())
 }
 
 fn wrap(data_key: &Key, secret: &str, kdf: &KdfParams, vault: &str, slot: &str) -> Result<Slot> {
@@ -86,7 +96,8 @@ fn unwrap(
     refusal: &str,
 ) -> Result<Key> {
     let unreadable = || CoreError::damaged("The vault's description is damaged.");
-    check_kdf(kdf)?;
+    // The caps, whoever calls: the library checks the floor against its own settings first.
+    check_kdf(kdf, kdf)?;
     let salt: [u8; SALT_LEN] = unhex(&slot.salt)
         .and_then(|s| s.try_into().ok())
         .ok_or_else(unreadable)?;
@@ -247,5 +258,21 @@ mod tests {
         assert_eq!(unhex(&hex(&[0, 1, 0xab, 0xff])).unwrap(), vec![0, 1, 0xab, 0xff]);
         assert_eq!(unhex("abc"), None);
         assert_eq!(unhex("zz"), None);
+    }
+
+    #[test]
+    fn key_settings_past_the_caps_or_under_the_floor_are_refused() {
+        let kdf = |m_cost, t_cost, p_cost| KdfParams { m_cost, t_cost, p_cost };
+        let own = crate::crypto::DEFAULT_KDF;
+        for refused in [kdf(1 << 21, 3, 4), kdf(65536, 64, 4), kdf(65536, 3, 1 << 18), kdf(65536, 3, 0), kdf(8, 1, 1), kdf(65536, 1, 4)] {
+            assert_eq!(check_kdf(&refused, &own).unwrap_err().code, Code::Damaged, "{refused:?}");
+        }
+        for fine in [own, kdf(19 * 1024, 2, 1), kdf(1 << 20, 10, 16)] {
+            check_kdf(&fine, &own).unwrap();
+        }
+        // A test's own cheap settings pass where they are what is written, and nothing cheaper.
+        check_kdf(&TEST_KDF, &TEST_KDF).unwrap();
+        assert!(check_kdf(&kdf(8, 1, 1), &TEST_KDF).is_err());
+        assert!(check_kdf(&TEST_KDF, &own).is_err());
     }
 }

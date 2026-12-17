@@ -6,8 +6,6 @@
     "capture"
   ],
   "permissions": [
-    "core:event:allow-listen",
-    "core:event:allow-unlisten",
     "allow-capture-submit",
     "allow-capture-cancel"
   ]
