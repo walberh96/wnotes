@@ -206,6 +206,11 @@
   gap: var(--s-2);
   pointer-events: none;
 }
+/* a bar at the bottom of the window (the selection's, a failed save's) is never covered */
+body:has(.selbar) .toasts,
+body:has(.savebar) .toasts {
+  bottom: 88px;
+}
 .toast {
   pointer-events: auto;
   display: flex;
@@ -242,6 +247,15 @@
   color: var(--tx-on-hue);
   font: 600 var(--fs-sm) / 1 var(--f-ui);
   flex: none;
+}
+.toast-action.quiet {
+  background: none;
+  color: var(--tx-2);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.toast-action.quiet:hover {
+  background: var(--line);
+  color: var(--tx);
 }
 .toast-action:hover {
   background: color-mix(in srgb, var(--vault) 88%, var(--tx));

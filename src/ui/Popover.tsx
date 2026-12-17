@@ -16,6 +16,8 @@ interface Props {
   className?: string;
   role?: string;
   label?: string;
+  /** The control the focus returns to when it closes; else what had the focus when it opened. */
+  opener?: HTMLElement | null;
 }
 
 /** A floating panel beside an anchor, kept inside the window. A click outside or Esc closes it. */
@@ -26,11 +28,11 @@ export function Popover({ anchor, ...rest }: Props) {
   );
 }
 
-function Floating({ anchor, side = "bottom-start", onClose, children, className = "", role = "dialog", label }: Props & { anchor: Box }) {
+function Floating({ anchor, side = "bottom-start", onClose, children, className = "", role = "dialog", label, opener }: Props & { anchor: Box }) {
   const ref = useRef<HTMLDivElement>(null);
   const at = usePlaced(ref, anchor, side);
   const present = useIsPresent();
-  useFocusBack(ref, present);
+  useFocusBack(ref, present, opener);
 
   useEffect(() => {
     if (!present) return;

@@ -25,13 +25,17 @@ export type MenuItem =
   | { hues: Hue | null; pick(hue: Hue): void };
 
 interface MenuState {
-  open: { anchor: Box; side: Side; items: MenuItem[]; label: string } | null;
+  open: { anchor: Box; side: Side; items: MenuItem[]; label: string; opener: HTMLElement | null } | null;
 }
 
 export const useMenu = create<MenuState>(() => ({ open: null }));
 
 export function openMenu(at: Element | { x: number; y: number } | Box, items: MenuItem[], label = "Menu", side: Side = "bottom-start") {
-  useMenu.setState({ open: { anchor: boxOf(at), side, items, label } });
+  // what the focus goes back to when the menu closes: the control it opened from, or the one
+  // under the pointer (WebKit does not focus a button that is clicked, so the focus cannot say)
+  const anchor = boxOf(at);
+  const under = at instanceof HTMLElement ? at : document.elementFromPoint(anchor.x, anchor.y)?.closest<HTMLElement>("button, [tabindex], a, input");
+  useMenu.setState({ open: { anchor, side, items, label, opener: under ?? null } });
 }
 
 export const closeMenu = () => useMenu.setState({ open: null });

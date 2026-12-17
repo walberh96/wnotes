@@ -54,6 +54,8 @@ export const wait = {
   /** After a board is dealt, before the cards further down start to be made; then between batches. */
   settle: 1100,
   trickle: 90,
+  /** The least time between two toasts about another computer's changes. */
+  remote: 5000,
 };
 
 /** For `<MotionConfig>`: transforms stop and fades stay when the system asks for less motion. */

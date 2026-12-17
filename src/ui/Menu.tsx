@@ -14,7 +14,7 @@ export function Menu() {
   if (open) last.current = open;
   const shown = last.current;
   return (
-    <Popover anchor={open?.anchor ?? null} side={shown?.side} onClose={closeMenu} className="menu" role="menu" label={shown?.label}>
+    <Popover anchor={open?.anchor ?? null} side={shown?.side} onClose={closeMenu} className="menu" role="menu" label={shown?.label} opener={shown?.opener}>
       {shown && <Items items={shown.items} />}
     </Popover>
   );

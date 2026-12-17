@@ -252,6 +252,14 @@
   width: 7px;
   height: 7px;
 }
+.chip-icon {
+  --icon: 13px;
+  color: var(--hue);
+  margin-left: -2px;
+}
+.chip.on .chip-icon {
+  color: inherit;
+}
 .chip-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -359,6 +367,26 @@ button.tag:hover {
 }
 .hue svg {
   stroke-width: 2.6px;
+}
+.hue-none {
+  background: var(--raised);
+  color: var(--tx-3);
+}
+.hue-none svg {
+  stroke-width: 1.75px;
+}
+.hue-none[aria-checked="true"] {
+  color: var(--tx);
+  box-shadow:
+    0 0 0 2.5px var(--card),
+    0 0 0 4px var(--tx-3);
+}
+/* the icon a note or a notebook carries, beside its name */
+.glyph {
+  --icon: 1em;
+  color: var(--hue);
+  vertical-align: -0.14em;
+  margin-right: 0.4em;
 }
 
 /* ── the orb: a vault ──────────────────────────────────────────────────────── */

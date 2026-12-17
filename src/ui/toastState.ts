@@ -6,6 +6,8 @@ export interface ToastItem {
   text: string;
   tone?: "info" | "ok" | "bad";
   action?: { label: string; run(): void };
+  /** When there is more than one answer; a `quiet` one is drawn as a plain button. */
+  actions?: { label: string; run(): void; quiet?: boolean }[];
   /** Stays until it is dismissed. */
   sticky?: boolean;
 }

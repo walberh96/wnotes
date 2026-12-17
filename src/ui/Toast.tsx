@@ -37,18 +37,19 @@ function One({ item }: { item: ToastItem }) {
       transition={spring.pop}
     >
       <span className="toast-text">{item.text}</span>
-      {item.action && (
+      {[...(item.action ? [item.action] : []), ...(item.actions ?? [])].map((action) => (
         <button
+          key={action.label}
           type="button"
-          className="toast-action"
+          className={`toast-action ${"quiet" in action && action.quiet ? "quiet" : ""}`}
           onClick={() => {
-            item.action!.run();
+            action.run();
             dismissToast(item.id);
           }}
         >
-          {item.action.label}
+          {action.label}
         </button>
-      )}
+      ))}
     </motion.div>
   );
 }

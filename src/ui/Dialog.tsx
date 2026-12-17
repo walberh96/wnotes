@@ -39,27 +39,37 @@ function Panel({ onClose, title, children, footer, persistent, size = "sm" }: Om
     (panel.querySelector<HTMLElement>("[data-autofocus]") ?? panel.querySelector<HTMLElement>(`.dialog-body :is(${FOCUSABLE})`) ?? panel).focus();
   }, [present]);
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    // a key pressed in the dialog is the dialog's: the window's shortcuts stay out
-    e.stopPropagation();
-    if (e.key === "Escape" && !persistent) {
+  // Esc and Tab are the dialog's wherever the focus is: WebKit does not put the focus on a
+  // button that is clicked, so the focus may be on nothing at all while the dialog is open
+  useEffect(() => {
+    if (!present) return;
+    const key = (e: globalThis.KeyboardEvent) => {
+      const panel = ref.current;
+      const all = document.querySelectorAll(".dialog-scrim:not([data-leaving]) .dialog");
+      // only the dialog on top answers
+      if (!panel || all[all.length - 1] !== panel) return;
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!persistent) onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // Tab is walked by hand, around the ends: the same in every engine (WebKit's own Tab
+      // skips buttons unless the system is told otherwise)
       e.preventDefault();
-      onClose();
-    }
-    if (e.key !== "Tab") return;
-    const list = [...ref.current!.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    if (!list.length) return e.preventDefault();
-    const first = list[0];
-    const last = list[list.length - 1];
-    const now = document.activeElement;
-    if (e.shiftKey && (now === first || now === ref.current)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && now === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+      const list = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      if (!list.length) return;
+      const at = list.indexOf(document.activeElement as HTMLElement);
+      const next = at < 0 ? (e.shiftKey ? list.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + list.length) % list.length;
+      list[next].focus();
+    };
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
+  }, [present, persistent, onClose]);
+
+  // a key pressed in the dialog is the dialog's: the window's shortcuts stay out
+  const onKeyDown = (e: KeyboardEvent) => e.stopPropagation();
 
   return (
     <motion.div
