@@ -11,6 +11,7 @@ import type {
   ImportSource,
   Note,
   Opened,
+  Update,
   VaultEntry,
   VaultSettings,
   VersionMeta,
@@ -114,6 +115,14 @@ export interface Backend {
   openExternal(url: string): Promise<void>;
   /** Keeps the window out of screen captures. */
   setContentProtected(on: boolean): Promise<void>;
+
+  /** Asks the release feed for a newer version for this system; `null`: up to date. Rejects
+   *  `unavailable` when the feed does not answer or this build has no updates set up. */
+  checkUpdate(): Promise<Update | null>;
+  /** Downloads the update the last check found, verifies its signature, installs it and
+   *  restarts the app, closing the open vault as quitting does: write what is unsaved first.
+   *  Rejects `invalid` when no check found one; a failed download changes nothing. */
+  installUpdate(): Promise<void>;
 
   // ── from the core ────────────────────────────────────────────────────────
   /** Records another computer wrote to the open vault. Returns how to stop listening. */

@@ -13,16 +13,19 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::utils::config::PluginConfig;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 use zeroize::Zeroizing;
 
 use crate::crypto::DEFAULT_KDF;
@@ -32,7 +35,7 @@ use crate::import::{ImportKind, ImportSource};
 use crate::library::{Library, NewVault};
 use crate::model::{
     now_ms, AppSettings, Attachment, BackupMeta, ChatMessage, Folder, Hue, Note, Opened,
-    PasswordSet, VaultEntry, VaultPatch, VaultSettings, VersionMeta,
+    PasswordSet, Update, VaultEntry, VaultPatch, VaultSettings, VersionMeta,
 };
 use crate::session::Session;
 use crate::store::LOG_DIR;
@@ -444,6 +447,88 @@ pub fn ai_stop(turn: State<'_, Ai>) -> Result<()> {
     Ok(())
 }
 
+// ── updates ───────────────────────────────────────────────────────────────
+
+/// What `plugins.updater.pubkey` in `tauri.conf.json` holds until the release
+/// key pair is made: a build that carries it cannot verify an update.
+pub const NO_UPDATE_KEY: &str = "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY";
+
+/// The update the last `checkUpdate` found: the one `installUpdate` installs.
+#[derive(Default)]
+pub struct FoundUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
+
+impl FoundUpdate {
+    fn last(&self) -> Result<tauri_plugin_updater::Update> {
+        let found = self.0.lock().unwrap().clone();
+        found.ok_or_else(|| CoreError::invalid("Check for updates first: none was found to install."))
+    }
+}
+
+/// A debug build never updates itself: installing would replace its build folder.
+fn updates_set_up(plugins: &PluginConfig, debug: bool) -> bool {
+    let key = plugins.0.get("updater").and_then(|updater| updater["pubkey"].as_str());
+    !debug && key.is_some_and(|key| key != NO_UPDATE_KEY)
+}
+
+/// The updater's own reason goes to the console; a person is told what to do.
+fn check_failed(e: tauri_plugin_updater::Error) -> CoreError {
+    eprintln!("WNotes: the update check failed: {e}");
+    let why = match e {
+        tauri_plugin_updater::Error::Reqwest(_) => "Is this computer online?",
+        _ => "No release for this system was found.",
+    };
+    CoreError::new(Code::Unavailable, format!("Could not check for updates. {why}"))
+}
+
+fn install_failed(e: tauri_plugin_updater::Error) -> CoreError {
+    use tauri_plugin_updater::Error as E;
+    match e {
+        E::Reqwest(_) | E::Network(_) => {
+            CoreError::new(Code::Unavailable, "Could not download the update. Is this computer online?")
+        }
+        E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => {
+            CoreError::damaged("The update was not installed: its signature is not valid.")
+        }
+        e => CoreError::new(Code::Io, format!("Could not install the update: {e}.")),
+    }
+}
+
+#[tauri::command]
+pub async fn check_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Result<Option<Update>> {
+    if !updates_set_up(&app.config().plugins, cfg!(debug_assertions)) {
+        return Err(CoreError::new(Code::Unavailable, "Updates are not set up in this build."));
+    }
+    let closing = app.clone();
+    let updater = app
+        .updater_builder()
+        // A feed that never answers must not keep the check waiting for ever.
+        .timeout(Duration::from_secs(20))
+        // On Windows installing ends the app from inside the plugin, so the vault closes here.
+        .on_before_exit(move || {
+            quit(&closing);
+            closing.cleanup_before_exit();
+        })
+        .build()
+        .map_err(check_failed)?;
+    let update = updater.check().await.map_err(check_failed)?;
+    let answer = update.as_ref().map(|update| Update {
+        version: update.version.clone(),
+        notes: update.body.clone().unwrap_or_default(),
+    });
+    *found.0.lock().unwrap() = update;
+    Ok(answer)
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Result<()> {
+    let update = found.last()?;
+    update.download_and_install(|_, _| {}, || {}).await.map_err(install_failed)?;
+    // Windows went on from its installer. Elsewhere the new version is in place: the vault
+    // closes as quitting closes it, and the app starts again.
+    quit(&app);
+    app.restart()
+}
+
 // ── small ones ────────────────────────────────────────────────────────────
 
 /// A notification the person refused to allow is not a failure.
@@ -572,6 +657,52 @@ mod tests {
         for refused in ["file:///etc/passwd", "javascript:alert(1)", "smb://server/share", "wnblob://localhost/x", "/Applications/Calculator.app", "example.com", ""] {
             assert!(!opens_outside(refused), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_build_with_the_placeholder_key_has_no_updates_and_neither_has_a_debug_one() {
+        let with_key = |key: &str| {
+            let updater = serde_json::json!({ "pubkey": key });
+            PluginConfig(std::collections::HashMap::from([("updater".to_string(), updater)]))
+        };
+        assert!(updates_set_up(&with_key("any other text"), false));
+        assert!(!updates_set_up(&with_key(NO_UPDATE_KEY), false));
+        assert!(!updates_set_up(&with_key("any other text"), true));
+        assert!(!updates_set_up(&PluginConfig::default(), false));
+    }
+
+    #[test]
+    fn the_shipped_config_starts_the_updater() {
+        use base64::Engine;
+        // The plugin reads this as the app starts: a config it cannot read stops the app.
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let updater: tauri_plugin_updater::Config =
+            serde_json::from_value(config["plugins"]["updater"].clone()).unwrap();
+        assert_eq!(
+            updater.endpoints[0].as_str(),
+            "https://github.com/walberh96/wnotes/releases/latest/download/latest.json"
+        );
+        assert!(updater.require_signed_version);
+        // Either the placeholder, spelled as the core knows it, or a key as Tauri writes one.
+        let key = &updater.pubkey;
+        assert!(key == NO_UPDATE_KEY || base64::engine::general_purpose::STANDARD.decode(key).is_ok());
+    }
+
+    #[test]
+    fn installing_before_a_check_found_an_update_is_invalid() {
+        let err = FoundUpdate::default().last().err().unwrap();
+        assert_eq!(err.code, Code::Invalid);
+    }
+
+    #[test]
+    fn an_updaters_failure_is_said_with_the_contracts_codes() {
+        use tauri_plugin_updater::Error;
+        let no_feed = check_failed(Error::ReleaseNotFound);
+        assert_eq!(no_feed.code, Code::Unavailable);
+        assert!(no_feed.message.starts_with("Could not check for updates. "), "{}", no_feed.message);
+        assert_eq!(install_failed(Error::Network("503".into())).code, Code::Unavailable);
+        assert_eq!(install_failed(Error::MissingSignedVersion).code, Code::Damaged);
+        assert_eq!(install_failed(Error::TempDirNotFound).code, Code::Io);
     }
 
     #[test]

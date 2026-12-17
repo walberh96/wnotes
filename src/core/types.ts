@@ -203,6 +203,13 @@ export interface ChatMessage {
   content: string;
 }
 
+/** A newer version of the app, as the release feed describes it. */
+export interface Update {
+  version: string;
+  /** The release's notes; empty when it has none. */
+  notes: string;
+}
+
 /** Every failure a command reports. The UI decides on `code`, and shows `message`. */
 export interface CoreError {
   code:

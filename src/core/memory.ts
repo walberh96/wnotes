@@ -66,7 +66,7 @@ function note(over: Partial<Note> & Pick<Note, "title" | "body">, now: number): 
 }
 
 /** The notes of the design prototype, in the app's own Markdown. */
-function sampleStudio(now: number): Pick<Stored, "notes" | "folders"> {
+export function sampleStudio(now: number): { notes: Map<Id, Note>; folders: Map<Id, Folder> } {
   const f = (name: string, color: Hue | null, parent: Id | null, order: number): Folder => ({
     id: uid(),
     name,
@@ -636,6 +636,10 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
       window.open(url, "_blank", "noopener");
     },
     async setContentProtected() {},
+    async checkUpdate() {
+      return null;
+    },
+    async installUpdate() {},
 
     onChanged(listener) {
       changed.add(listener);

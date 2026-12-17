@@ -97,6 +97,9 @@ export const tauri: Backend = {
   },
   aiStop: () => call("ai_stop"),
 
+  checkUpdate: () => call("check_update"),
+  installUpdate: () => call("install_update"),
+
   notify: (title, body) => call("notify", { title, body }),
   openExternal: (url) => call("open_external", { url }),
   setContentProtected: (on) => call("set_content_protected", { on }),

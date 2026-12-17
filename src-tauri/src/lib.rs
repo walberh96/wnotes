@@ -57,9 +57,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Mutex::new(session::Session::default()))
         .manage(commands::Watch::default())
         .manage(commands::Ai::default())
+        .manage(commands::FoundUpdate::default())
         .register_uri_scheme_protocol(protocol::SCHEME, |context, request| {
             let session = context.app_handle().state::<Mutex<session::Session>>();
             protocol::answer(&session, &request)
@@ -107,6 +109,8 @@ pub fn run() {
             commands::ai_models,
             commands::ai_chat,
             commands::ai_stop,
+            commands::check_update,
+            commands::install_update,
             commands::notify,
             commands::open_external,
             commands::set_content_protected,

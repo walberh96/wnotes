@@ -50,6 +50,8 @@
     "allow-ai-models",
     "allow-ai-chat",
     "allow-ai-stop",
+    "allow-check-update",
+    "allow-install-update",
     "allow-notify",
     "allow-open-external",
     "allow-set-content-protected"

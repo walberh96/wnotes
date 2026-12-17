@@ -224,6 +224,14 @@ pub struct BackupMeta {
     pub size: u64,
 }
 
+/// A newer version of the app, as the release feed describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Update {
+    pub version: String,
+    pub notes: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChatMessage {
     pub role: String,

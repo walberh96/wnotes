@@ -37,6 +37,8 @@ const COMMANDS: &[&str] = &[
     "ai_models",
     "ai_chat",
     "ai_stop",
+    "check_update",
+    "install_update",
     "notify",
     "open_external",
     "set_content_protected",

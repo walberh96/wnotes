@@ -36,7 +36,7 @@ fn the_handler_the_permissions_the_capabilities_and_the_ui_name_the_same_command
         .filter(|name| name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
         .filter(|name| !["library", "quit", "register_capture"].contains(&name.as_str()))
         .collect();
-    assert!(registered.len() >= 40, "{registered:?}");
+    assert!(registered.len() >= 42, "{registered:?}");
 
     let build = include_str!("../build.rs");
     let list = build.split("COMMANDS: &[&str] = &[").nth(1).unwrap().split("];").next().unwrap();
