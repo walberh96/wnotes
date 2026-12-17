@@ -574,12 +574,8 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
 
     async restoreBackup(id) {
       await wait();
-      const source = find(id.split("/")[0]);
-      const v = stored(`${source.entry.name} (restored)`, source.entry.color, source.password, now(), {
-        notes: copy(source.notes),
-        folders: copy(source.folders),
-      });
-      vaults.set(v.entry.id, v);
+      const v = find(id.split("/")[0]);
+      if (open === v) throw fail("invalid", "Close the vault before restoring a backup of it.");
       return copy(v.entry);
     },
 

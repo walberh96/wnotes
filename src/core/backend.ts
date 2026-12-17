@@ -86,7 +86,8 @@ export interface Backend {
   /** Copies the open vault into the backup folder now. */
   backupNow(): Promise<BackupMeta>;
   listBackups(): Promise<BackupMeta[]>;
-  /** Adds the backup to the list as a new vault; nothing is overwritten. */
+  /** Puts a backup in the place of its vault, which must be closed. The folder it replaces is
+   *  set aside beside it, never deleted. */
   restoreBackup(id: string): Promise<VaultEntry>;
 
   /** Dialogs. `null`: cancelled. */
