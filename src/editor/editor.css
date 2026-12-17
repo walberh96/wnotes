@@ -1,19 +1,1217 @@
-.cm-host {
-  min-height: 200px;
+/* The editor. Every color, face, radius and curve is a token of src/ui/tokens.css.
+   Selectors start at .wn-editor .cm-editor (in the note) or .wn-layer (menus, on <body>) so they
+   win over CodeMirror's own base theme. */
+
+.wn-editor,
+.wn-layer {
+  --wn-soft: color-mix(in srgb, var(--hue) 13%, transparent);
+  --wn-ring: color-mix(in srgb, var(--hue) 28%, transparent);
+  /* the prototype's body text, between --tx and --tx-2 */
+  --wn-text: color-mix(in srgb, var(--tx) 67%, var(--tx-2));
 }
 
-.cm-editor {
+.wn-editor {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  /* one character of a list prefix, measured by live.ts */
+  --wn-mono: 0.525em;
+}
+
+.wn-editor .cm-editor {
+  height: 100%;
   background: transparent;
+  color: var(--wn-text);
+}
+.wn-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.wn-editor .cm-editor .cm-scroller {
+  overflow: auto;
+  font-family: var(--editor-font);
+  font-size: var(--editor-size);
+  line-height: 1.7;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.wn-editor .cm-editor .cm-content {
+  box-sizing: content-box;
+  max-width: var(--editor-width);
+  margin: 0 auto;
+  padding: var(--s-2) 44px 38vh;
+  caret-color: var(--vault);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.wn-editor .cm-editor .cm-line {
+  /* --wn-q: quotes deep; --wn-pad: characters of list prefix; --wn-in: a block's own inset */
+  padding: 0 0 0 calc(var(--wn-q, 0) * 18px + var(--wn-pad, 0) * var(--wn-mono) + var(--wn-in, 0px));
+  text-indent: calc(var(--wn-pad, 0) * var(--wn-mono) * -1);
+}
+.wn-editor .cm-editor .cm-line > * {
+  text-indent: 0;
+}
+.wn-editor .cm-editor .cm-placeholder {
+  color: var(--tx-3);
 }
 
-.cm-quote-line {
-  border-left: 2px solid var(--ac);
-  padding-left: 13px !important;
-  margin-left: 1px;
+/* the caret and the selection, in the vault's hue */
+.wn-editor .cm-editor .cm-cursor {
+  border-left: 2px solid var(--vault);
+  margin-left: -1px;
+}
+.wn-editor .cm-editor .cm-dropCursor {
+  border-left: 2px solid var(--vault);
+}
+.wn-editor .cm-editor .cm-selectionBackground,
+.wn-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--vault) 26%, transparent);
+  border-radius: var(--r-sm);
+}
+.wn-editor .cm-editor:not(.cm-focused) .cm-selectionBackground {
+  background: color-mix(in srgb, var(--tx-3) 22%, transparent);
 }
 
-/* Hidden marks leave a zero-width gap; this avoids a horizontal jump as the
-   cursor enters and leaves the line. */
-.cm-editor .cm-line {
-  transition: none;
+/* ── marks ─────────────────────────────────────────────────────────────── */
+
+@keyframes wn-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes wn-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+}
+
+.wn-editor .cm-editor .wn-mark {
+  color: var(--tx-3);
+}
+.wn-editor .cm-editor .wn-in {
+  animation: wn-fade-in var(--t-fade) var(--ease);
+}
+/* a heading's or a quote's marks hang in the margin: taking no room, they move nothing */
+.wn-editor .cm-editor .wn-hang {
+  font: 500 12px/1 var(--f-mono);
+  letter-spacing: 0;
+  color: var(--tx-3);
+  vertical-align: 0.12em;
+}
+.wn-editor .cm-editor .wn-hang-1 { margin-left: -1ch; }
+.wn-editor .cm-editor .wn-hang-2 { margin-left: -2ch; }
+.wn-editor .cm-editor .wn-hang-3 { margin-left: -3ch; }
+.wn-editor .cm-editor .wn-hang-4 { margin-left: -4ch; }
+.wn-editor .cm-editor .wn-hang-5 { margin-left: -5ch; }
+.wn-editor .cm-editor .wn-hang-6 { margin-left: -6ch; }
+.wn-editor .cm-editor .wn-hang-7 { margin-left: -7ch; }
+
+/* ── headings ──────────────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-h {
+  font-family: var(--f-display);
+  color: var(--tx);
+  position: relative;
+}
+.wn-editor .cm-editor .wn-h1 {
+  font-size: 1.75em;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.018em;
+  padding-top: 0.5em;
+  padding-bottom: 0.12em;
+}
+.wn-editor .cm-editor .wn-h2 {
+  font-size: 1.25em;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  padding-top: 0.7em;
+  padding-bottom: 0.2em;
+}
+.wn-editor .cm-editor .wn-h3 {
+  font-size: 1.0625em;
+  font-weight: 650;
+  line-height: 1.4;
+  padding-top: 0.6em;
+  padding-bottom: 0.15em;
+}
+.wn-editor .cm-editor .wn-h4,
+.wn-editor .cm-editor .wn-h5,
+.wn-editor .cm-editor .wn-h6 {
+  font-weight: 650;
+  padding-top: 0.4em;
+}
+.wn-editor .cm-editor .wn-h5,
+.wn-editor .cm-editor .wn-h6 {
+  font-size: 0.875em;
+  color: var(--tx-2);
+  letter-spacing: 0.02em;
+}
+.wn-editor .cm-editor .wn-setext {
+  color: var(--tx-3);
+}
+
+/* ── inline ────────────────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-strong {
+  font-weight: 650;
+  color: var(--tx);
+}
+.wn-editor .cm-editor .wn-em {
+  font-style: italic;
+}
+.wn-editor .cm-editor .wn-strike {
+  text-decoration: line-through;
+  text-decoration-color: var(--tx-3);
+  color: var(--tx-2);
+}
+.wn-editor .cm-editor .wn-hl {
+  background: color-mix(in srgb, var(--hue-amber) 30%, transparent);
+  color: var(--tx);
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--hue-amber) 30%, transparent);
+}
+.wn-editor .cm-editor .wn-code {
+  font: 500 0.845em var(--f-mono);
+  background: var(--raised);
+  border-radius: var(--r-sm);
+  padding: 2px 5px;
+  color: var(--tx);
+}
+.wn-editor .cm-editor .wn-url {
+  color: var(--hue);
+  text-decoration: underline;
+  text-decoration-color: var(--wn-ring);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.wn-editor .cm-editor .wn-href {
+  font: 0.845em var(--f-mono);
+}
+.wn-editor .cm-editor .wn-html {
+  font: 0.845em var(--f-mono);
+  color: var(--tx-3);
+}
+
+/* ── lists, quotes, rules ──────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-pre {
+  font-family: var(--f-mono);
+  font-size: 0.875em;
+}
+.wn-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
+}
+.wn-editor .cm-editor .wn-bullet {
+  position: relative;
+  color: transparent;
+}
+.wn-editor .cm-editor .wn-bullet::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.42em;
+  height: 0.42em;
+  margin: -0.21em 0 0 -0.21em;
+  border-radius: var(--r-full);
+  background: var(--hue);
+}
+.wn-editor .cm-editor .wn-num {
+  font-weight: 500;
+  color: var(--hue);
+}
+.wn-editor .cm-editor .wn-quote {
+  box-shadow: inset 3px 0 0 var(--line-strong);
+  color: var(--tx-2);
+}
+.wn-editor .cm-editor .wn-hr {
+  color: transparent;
+  background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat;
+}
+.wn-editor .cm-editor .wn-hr-active {
+  color: var(--tx-3);
+  background: none;
+}
+.wn-editor .cm-editor .wn-indented {
+  font: 0.845em/1.75 var(--f-mono);
+}
+
+/* ── callouts ──────────────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-callout {
+  --wn-in: 16px;
+  --co: var(--hue);
+  padding-right: 16px;
+  background: color-mix(in srgb, var(--co) 13%, transparent);
+  color: var(--tx);
+  font-size: 0.94em;
+  line-height: 1.6;
+}
+.wn-editor .cm-editor .wn-co-note {
+  --co: var(--tx-2);
+}
+.wn-editor .cm-editor .wn-co-tip {
+  --co: var(--ok);
+}
+.wn-editor .cm-editor .wn-co-warning {
+  --co: var(--warn);
+}
+.wn-editor .cm-editor .wn-co-first {
+  padding-top: 11px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  font: 650 0.875em/1.5 var(--f-display);
+  letter-spacing: 0.01em;
+  color: var(--co);
+}
+.wn-editor .cm-editor .wn-co-last {
+  padding-bottom: 12px;
+  border-radius: 0 0 var(--r-md) var(--r-md);
+}
+.wn-editor .cm-editor .wn-co-first.wn-co-last {
+  border-radius: var(--r-md);
+}
+.wn-editor .cm-editor .wn-co-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 7px;
+  vertical-align: -0.2em;
+  color: var(--co);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wn-editor .cm-editor .cm-cursorLayer,
+  .wn-editor .cm-editor .wn-upload {
+    animation: none;
+  }
+}
+
+/* ── tasks ─────────────────────────────────────────────────────────────── */
+
+@keyframes wn-check-fill {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes wn-check-draw {
+  from {
+    stroke-dashoffset: 22;
+  }
+}
+@keyframes wn-sweep {
+  from {
+    background-size: 0% 1.5px;
+  }
+}
+@keyframes wn-dim {
+  from {
+    opacity: 1;
+  }
+}
+
+.wn-editor .cm-editor .wn-check {
+  /* as wide as the `[ ]` it stands for */
+  display: inline-block;
+  width: calc(3 * var(--wn-mono));
+  height: 1.25em;
+  vertical-align: -0.28em;
+  position: relative;
+  cursor: pointer;
+}
+.wn-editor.wn-readonly .cm-editor .wn-check {
+  cursor: default;
+}
+.wn-editor .cm-editor .wn-check::before,
+.wn-editor .cm-editor .wn-check::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: var(--r-sm);
+}
+/* the outline */
+.wn-editor .cm-editor .wn-check::before {
+  box-shadow: inset 0 0 0 1.75px var(--tx-3);
+  transition: box-shadow var(--t-fade) var(--ease), transform var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-check:hover::before {
+  box-shadow: inset 0 0 0 1.75px var(--hue);
+}
+.wn-editor .cm-editor .wn-check:active::before,
+.wn-editor .cm-editor .wn-check:active::after {
+  transform: scale(0.9);
+}
+/* the fill */
+.wn-editor .cm-editor .wn-check::after {
+  background: var(--hue);
+  transform: scale(0);
+}
+.wn-editor .cm-editor .wn-check-done::after {
+  transform: scale(1);
+}
+.wn-editor .cm-editor .wn-check-doing::before {
+  box-shadow: inset 0 0 0 1.75px var(--hue);
+}
+/* doing: half of it is filled */
+.wn-editor .cm-editor .wn-check-doing::after {
+  transform: scale(1);
+  background: linear-gradient(90deg, var(--hue) 50%, transparent 50%);
+  clip-path: inset(4px round calc(var(--r-sm) / 2));
+}
+.wn-editor .cm-editor .wn-check svg {
+  position: absolute;
+  z-index: 1;
+  left: 0.2em;
+  top: 0.2em;
+  width: 0.85em;
+  height: 0.85em;
+  fill: none;
+  stroke: var(--tx-on-hue);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+}
+.wn-editor .cm-editor .wn-check-done svg {
+  stroke-dashoffset: 0;
+}
+.wn-editor .cm-editor .wn-task-done .wn-task-text {
+  opacity: 0.5;
+  background: linear-gradient(var(--tx-2), var(--tx-2)) 0 56% / 100% 1.5px no-repeat;
+}
+/* only a click animates: the tick draws, the text is struck with a sweep */
+.wn-editor .cm-editor .wn-just .wn-check-done::after {
+  animation: wn-check-fill var(--t-spring) var(--spring) backwards;
+}
+.wn-editor .cm-editor .wn-just .wn-check-doing::after {
+  animation: wn-check-fill var(--t-snap) var(--spring-snap) backwards;
+}
+.wn-editor .cm-editor .wn-just .wn-check-done svg {
+  animation: wn-check-draw var(--t-snap) var(--ease) calc(var(--t-fade) / 2) backwards;
+}
+.wn-editor .cm-editor .wn-just.wn-task-done .wn-task-text {
+  animation: wn-sweep var(--t-snap) var(--ease) calc(var(--t-fade) / 2) backwards, wn-dim var(--t-snap) var(--ease) calc(var(--t-fade) / 2) backwards;
+}
+
+.wn-editor .cm-editor .wn-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 1.5em;
+  padding: 0 7px 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--tx-2);
+  font: 500 0.78em/1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.08em;
+  cursor: pointer;
+  transition: background var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-due:hover {
+  background: var(--line);
+}
+.wn-editor .cm-editor .wn-due-overdue {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+}
+.wn-editor .cm-editor .wn-due-today {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+/* ── code blocks ───────────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-cb {
+  --wn-in: 16px;
+  position: relative;
+  padding-right: 16px;
+  background: var(--win);
+  box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line);
+  font: 0.8125em/1.75 var(--f-mono);
+  color: var(--wn-text);
+}
+.wn-editor .cm-editor .wn-cb-first {
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line), inset 0 1px 0 var(--line);
+  padding-right: 84px;
+}
+.wn-editor .cm-editor .wn-cb-last {
+  border-radius: 0 0 var(--r-md) var(--r-md);
+  box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line), inset 0 -1px 0 var(--line);
+}
+.wn-editor .cm-editor .wn-cb-first.wn-cb-last {
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.wn-editor .cm-editor .wn-lang {
+  font-size: 0.85em;
+  letter-spacing: 0.04em;
+  color: var(--tx-3);
+}
+.wn-editor .cm-editor .wn-copy {
+  position: absolute;
+  right: 8px;
+  top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--tx-3);
+  font: 500 11px/1 var(--f-ui);
+  cursor: pointer;
+  transition: background var(--t-fade) var(--ease), color var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-copy:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.wn-editor .cm-editor .wn-copied,
+.wn-editor .cm-editor .wn-copied:hover {
+  color: var(--ok);
+}
+.wn-editor .cm-editor .wn-copied svg {
+  animation: wn-pop var(--t-snap) var(--spring-snap);
+}
+.wn-editor .cm-editor .wn-cb .tok-keyword,
+.wn-editor .cm-editor .wn-cb .tok-operatorKeyword,
+.wn-editor .cm-editor .wn-cb .tok-modifier {
+  color: var(--hue-orchid);
+}
+.wn-editor .cm-editor .wn-cb .tok-string,
+.wn-editor .cm-editor .wn-cb .tok-string2,
+.wn-editor .cm-editor .wn-cb .tok-attributeValue {
+  color: var(--hue-mint);
+}
+.wn-editor .cm-editor .wn-cb .tok-number,
+.wn-editor .cm-editor .wn-cb .tok-bool,
+.wn-editor .cm-editor .wn-cb .tok-atom,
+.wn-editor .cm-editor .wn-cb .tok-literal {
+  color: var(--hue-coral);
+}
+.wn-editor .cm-editor .wn-cb .tok-comment,
+.wn-editor .cm-editor .wn-cb .tok-meta {
+  color: var(--tx-3);
+  font-style: italic;
+}
+.wn-editor .cm-editor .wn-cb .tok-variableName.tok-definition,
+.wn-editor .cm-editor .wn-cb .tok-propertyName,
+.wn-editor .cm-editor .wn-cb .tok-attributeName,
+.wn-editor .cm-editor .wn-cb .tok-macroName {
+  color: var(--hue-sky);
+}
+.wn-editor .cm-editor .wn-cb .tok-typeName,
+.wn-editor .cm-editor .wn-cb .tok-className,
+.wn-editor .cm-editor .wn-cb .tok-namespace,
+.wn-editor .cm-editor .wn-cb .tok-tagName,
+.wn-editor .cm-editor .wn-cb .tok-labelName {
+  color: var(--hue-amber);
+}
+.wn-editor .cm-editor .wn-cb .tok-punctuation,
+.wn-editor .cm-editor .wn-cb .tok-operator {
+  color: var(--tx-2);
+}
+
+/* ── tables ────────────────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-table {
+  padding: 6px 0;
+  overflow-x: auto;
+  cursor: text;
+}
+.wn-editor .cm-editor .wn-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 55%;
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 0.94em;
+  line-height: 1.5;
+}
+.wn-editor .cm-editor .wn-table th,
+.wn-editor .cm-editor .wn-table td {
+  padding: 8px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+.wn-editor .cm-editor .wn-table th:last-child,
+.wn-editor .cm-editor .wn-table td:last-child {
+  border-right: 0;
+}
+.wn-editor .cm-editor .wn-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.wn-editor .cm-editor .wn-table th {
+  font: 600 0.82em/1.5 var(--f-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+  background: var(--raised);
+}
+.wn-editor .cm-editor .wn-table th:first-child {
+  border-top-left-radius: var(--r-md);
+}
+.wn-editor .cm-editor .wn-table th:last-child {
+  border-top-right-radius: var(--r-md);
+}
+.wn-editor .cm-editor .wn-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--raised) 45%, transparent);
+}
+.wn-editor .cm-editor .wn-table-src {
+  font: 0.8125em/1.75 var(--f-mono);
+  color: var(--tx-2);
+}
+
+/* ── menus and cards, on the layer ─────────────────────────────────────── */
+
+.wn-layer .cm-tooltip {
+  border: 0;
+  background: none;
+  z-index: 300;
+}
+.wn-layer .wn-pop {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-lift);
+  color: var(--tx);
+  font: var(--fs-md) / 1.4 var(--f-ui);
+  transform-origin: 20% 0;
+  animation: wn-pop var(--t-snap) var(--spring-snap);
+}
+.wn-layer .wn-ib {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--tx-2);
+  cursor: pointer;
+}
+.wn-layer .wn-ib:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.wn-layer .wn-chip {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--raised);
+  color: var(--tx-2);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  cursor: pointer;
+}
+.wn-layer .wn-chip:hover {
+  color: var(--tx);
+  background: var(--line);
+}
+
+/* the date picker */
+.wn-layer .wn-date {
+  width: 244px;
+  padding: var(--s-3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wn-layer .wn-date-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: var(--s-2);
+}
+.wn-layer .wn-date-month {
+  flex: 1;
+  padding-left: 6px;
+  font: 650 var(--fs-md) / 1 var(--f-display);
+}
+.wn-layer .wn-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.wn-layer .wn-dow {
+  display: grid;
+  place-items: center;
+  height: 22px;
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+  color: var(--tx-3);
+}
+.wn-layer .wn-day {
+  height: 30px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--tx);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--t-fade) var(--ease);
+}
+.wn-layer .wn-day:hover {
+  background: var(--raised);
+}
+.wn-layer .wn-day.wn-out {
+  color: var(--tx-3);
+}
+.wn-layer .wn-day.wn-today {
+  box-shadow: inset 0 0 0 1.5px var(--wn-ring);
+}
+.wn-layer .wn-day.wn-on {
+  background: var(--hue);
+  color: var(--tx-on-hue);
+  font-weight: 650;
+}
+.wn-layer .wn-date-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--s-2);
+}
+.wn-layer .wn-time {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--r-sm);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx);
+  font: var(--fs-sm) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+}
+.wn-layer .wn-time:focus {
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+}
+.wn-layer .wn-time.wn-bad {
+  box-shadow: inset 0 0 0 1.5px var(--bad);
+}
+.wn-layer .wn-time::placeholder {
+  color: var(--tx-3);
+}
+@keyframes wn-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+.wn-layer .wn-leaving {
+  pointer-events: none;
+}
+.wn-layer .wn-leaving.wn-pop,
+.wn-layer .wn-leaving .wn-pop {
+  animation: wn-leave var(--t-fade) var(--ease) forwards;
+}
+
+/* the floating toolbar */
+.wn-layer .wn-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 4px;
+  transform-origin: 16px 100%;
+}
+.wn-layer .wn-toolbar .wn-ib {
+  width: 28px;
+  height: 28px;
+  transition: background var(--t-fade) var(--ease), color var(--t-fade) var(--ease);
+}
+.wn-layer .wn-toolbar .wn-ib[aria-pressed="true"] {
+  background: var(--wn-soft);
+  color: var(--hue);
+}
+.wn-layer .wn-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+/* the menu: the slash menu and the completions of [[ and # */
+.wn-layer .cm-tooltip.cm-tooltip-autocomplete.wn-menu {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-lift);
+  padding: 5px;
+  transform-origin: 16px 0;
+  animation: wn-pop var(--t-snap) var(--spring-snap);
+}
+.wn-layer .cm-tooltip.cm-tooltip-autocomplete.wn-menu > ul {
+  min-width: 250px;
+  max-width: 340px;
+  max-height: 318px;
+  font: var(--fs-md) / 1.3 var(--f-ui);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.wn-layer .cm-tooltip.cm-tooltip-autocomplete.wn-menu > ul > li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 9px 5px 6px;
+  border-radius: var(--r-sm);
+  color: var(--tx);
+  cursor: pointer;
+}
+.wn-layer .cm-tooltip.cm-tooltip-autocomplete.wn-menu > ul > li[aria-selected] {
+  background: var(--raised);
+  color: var(--tx);
+}
+.wn-layer .cm-tooltip.cm-tooltip-autocomplete.wn-menu > ul > completion-section {
+  display: block;
+  padding: 8px 8px 3px;
+  border: 0;
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+  opacity: 1;
+}
+.wn-layer .wn-menu-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx-2);
+}
+.wn-layer .wn-menu li[aria-selected] .wn-menu-icon {
+  color: var(--hue);
+}
+.wn-layer .wn-menu .cm-completionLabel {
+  flex: none;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.wn-layer .wn-menu .cm-completionDetail {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-style: normal;
+  font-size: var(--fs-sm);
+  color: var(--tx-3);
+}
+
+/* ── links between notes, tags ─────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 1.56em;
+  padding: 0 8px 0 7px;
+  border-radius: var(--r-sm);
+  background: var(--wn-soft);
+  box-shadow: inset 0 0 0 1px var(--wn-ring);
+  color: var(--tx);
+  font: 500 0.94em/1 var(--f-ui);
+  vertical-align: 0.02em;
+  cursor: pointer;
+  transition: background var(--t-fade) var(--ease), box-shadow var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-link:hover {
+  background: color-mix(in srgb, var(--hue) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 46%, transparent);
+}
+.wn-editor .cm-editor .wn-dot,
+.wn-layer .wn-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-full);
+  background: var(--hue);
+}
+/* a note that does not exist yet: dashed, hollow */
+.wn-editor .cm-editor .wn-link-missing {
+  background: none;
+  box-shadow: none;
+  outline: 1px dashed var(--line-strong);
+  outline-offset: -1px;
+  color: var(--tx-2);
+}
+.wn-editor .cm-editor .wn-link-missing:hover {
+  background: var(--raised);
+  box-shadow: none;
+}
+.wn-editor .cm-editor .wn-link-missing .wn-dot,
+.wn-layer .wn-card-missing .wn-dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--tx-3);
+}
+.wn-editor .cm-editor .wn-link-raw {
+  color: var(--hue);
+}
+.wn-layer .wn-card {
+  width: 300px;
+  padding: var(--s-3) 14px 14px;
+  pointer-events: none;
+}
+.wn-layer .wn-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 650 var(--fs-lg) / 1.3 var(--f-display);
+}
+.wn-layer .wn-card-text {
+  margin-top: 6px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--tx-2);
+}
+.wn-editor .cm-editor .wn-tag {
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  /* the chip is drawn around the text as it is (same face, same size, no padding): typing a tag moves nothing */
+  box-shadow: 0 0 0 2px var(--raised);
+  color: var(--tx-2);
+  cursor: pointer;
+  transition: color var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-tag:hover {
+  color: var(--hue);
+}
+
+/* ── images and files ──────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-img {
+  padding: 6px 0;
+  line-height: 0;
+  cursor: default;
+}
+.wn-editor .cm-editor .wn-img img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+.wn-editor .cm-editor .wn-img-missing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--tx-3);
+  font-size: 0.875em;
+  line-height: 1.4;
+}
+.wn-editor .cm-editor .wn-file,
+.wn-editor .cm-editor .wn-upload {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 1.56em;
+  padding: 0 8px 0 7px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--tx);
+  font: 500 0.875em/1 var(--f-ui);
+  vertical-align: 0.04em;
+}
+.wn-editor .cm-editor .wn-file {
+  cursor: pointer;
+  transition: background var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-file svg {
+  color: var(--tx-3);
+}
+.wn-editor .cm-editor .wn-file:hover {
+  background: var(--line);
+}
+@keyframes wn-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+/* a file being stored: the chip breathes, its dot in the note's hue */
+.wn-editor .cm-editor .wn-upload {
+  color: var(--tx-2);
+  animation: wn-pulse calc(var(--t-spring) * 2) var(--ease) infinite;
+}
+.wn-editor .cm-editor .wn-spin {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-full);
+  background: var(--hue);
+}
+.wn-editor .cm-editor .wn-upload-failed {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  animation: none;
+}
+
+/* ── find and replace ──────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .cm-panels {
+  position: absolute;
+  top: 6px;
+  right: 22px;
+  left: auto;
+  z-index: 20;
+  border: 0;
+  background: none;
+  color: var(--tx);
+}
+.wn-editor .cm-editor .wn-find {
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-lift);
+  font: var(--fs-md) / 1 var(--f-ui);
+  transform-origin: 100% 0;
+  animation: wn-pop var(--t-snap) var(--spring-snap);
+}
+.wn-editor .cm-editor .wn-find-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.wn-editor .cm-editor .wn-find-repl {
+  display: none;
+  margin: 4px 0 0 28px;
+  gap: 4px;
+}
+.wn-editor .cm-editor .wn-find-replace .wn-find-repl {
+  display: flex;
+}
+.wn-editor .cm-editor .wn-find-input {
+  flex: 1;
+  width: 190px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--r-sm);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx);
+  font: var(--fs-md) / 1 var(--f-ui);
+}
+.wn-editor .cm-editor .wn-find-input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+}
+.wn-editor .cm-editor .wn-find-none .wn-find-input[main-field] {
+  box-shadow: inset 0 0 0 1.5px var(--bad);
+}
+.wn-editor .cm-editor .wn-find-input::placeholder {
+  color: var(--tx-3);
+}
+.wn-editor .cm-editor .wn-find-count {
+  min-width: 68px;
+  padding: 0 6px;
+  text-align: right;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--tx-3);
+}
+.wn-editor .cm-editor .wn-find .wn-ib {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--tx-2);
+  cursor: pointer;
+  transition: background var(--t-fade) var(--ease), color var(--t-fade) var(--ease);
+}
+.wn-editor .cm-editor .wn-find .wn-ib:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.wn-editor .cm-editor .wn-find .wn-ib[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--vault) 16%, transparent);
+  color: var(--vault);
+}
+.wn-editor .cm-editor .wn-find-more svg {
+  transition: transform var(--t-snap) var(--spring-snap);
+}
+.wn-editor .cm-editor .wn-find-replace .wn-find-more svg {
+  transform: rotate(90deg);
+}
+.wn-editor .cm-editor .wn-find .wn-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--tx-2);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wn-editor .cm-editor .wn-find .wn-chip:hover {
+  background: var(--line);
+  color: var(--tx);
+}
+.wn-editor .cm-editor .cm-searchMatch {
+  background: color-mix(in srgb, var(--vault) 24%, transparent);
+  border-radius: var(--r-sm);
+}
+.wn-editor .cm-editor .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--vault) 52%, transparent);
+  box-shadow: 0 0 0 1px var(--vault);
+}
+
+/* ── folding ───────────────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-fold {
+  position: absolute;
+  left: -24px;
+  top: auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 0.3em;
+  border-radius: var(--r-sm);
+  color: var(--tx-3);
+  font-size: var(--editor-size);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--t-fade) var(--ease), background var(--t-fade) var(--ease), transform var(--t-snap) var(--spring-snap);
+}
+.wn-editor .cm-editor .wn-h:hover .wn-fold,
+.wn-editor .cm-editor .wn-fold.wn-folded {
+  opacity: 1;
+}
+.wn-editor .cm-editor .wn-fold:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.wn-editor .cm-editor .wn-fold svg {
+  transition: transform var(--t-snap) var(--spring-snap);
+}
+.wn-editor .cm-editor .wn-fold.wn-folded svg {
+  transform: rotate(-90deg);
+}
+/* the caret is on the heading: its marks hang where the chevron sits, so the chevron steps aside */
+.wn-editor .cm-editor .wn-h-active .wn-fold {
+  transform: translateX(-34px);
+}
+.wn-editor .cm-editor .wn-fold-more {
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  background: var(--raised);
+  color: var(--tx-3);
+  font: 600 12px/1.6 var(--f-ui);
+  letter-spacing: 0.08em;
+  vertical-align: 0.15em;
+  cursor: pointer;
+}
+.wn-editor .cm-editor .wn-fold-more:hover {
+  color: var(--tx);
+}
+
+/* ── math and diagrams ─────────────────────────────────────────────────── */
+
+.wn-editor .cm-editor .wn-math {
+  color: var(--tx);
+  cursor: text;
+}
+.wn-editor .cm-editor .wn-math-block {
+  padding: 10px 0;
+  text-align: center;
+  overflow-x: auto;
+}
+.wn-editor .cm-editor .wn-math-block .katex-display {
+  margin: 0;
+}
+.wn-editor .cm-editor .wn-tex,
+.wn-editor .cm-editor .wn-math-src {
+  font: 0.845em/1.75 var(--f-mono);
+  color: var(--tx-2);
+}
+.wn-editor .cm-editor .wn-diagram {
+  display: flex;
+  justify-content: center;
+  padding: 14px;
+  margin: 4px 0;
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx-3);
+  font-size: 0.875em;
+  overflow-x: auto;
+  cursor: text;
+}
+.wn-editor .cm-editor .wn-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+/* a formula or a diagram that cannot be drawn says why, small, in its place */
+.wn-editor .cm-editor .wn-math.wn-error,
+.wn-editor .cm-editor .wn-diagram.wn-error {
+  justify-content: flex-start;
+  text-align: left;
+  font: 0.75em/1.5 var(--f-mono);
+  color: var(--bad);
+}
+.wn-editor .cm-editor span.wn-math.wn-error {
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+.wn-editor .cm-editor .wn-diagram.wn-error {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 35%, transparent);
+}
+
+/* ── focus mode ────────────────────────────────────────────────────────── */
+
+.wn-editor.wn-focusmode .cm-editor .cm-content > * {
+  transition: opacity var(--t-soft) var(--ease);
+}
+.wn-editor.wn-focusmode .cm-editor .cm-content > :not(.wn-focus) {
+  opacity: 0.32;
+}
+
+/* source is read character by character: no ligatures turning `-->` into an arrow */
+.wn-editor .cm-editor .wn-cb,
+.wn-editor .cm-editor .wn-code,
+.wn-editor .cm-editor .wn-indented,
+.wn-editor .cm-editor .wn-table-src,
+.wn-editor .cm-editor .wn-math-src,
+.wn-editor .cm-editor .wn-tex,
+.wn-editor .cm-editor .wn-href,
+.wn-editor .cm-editor .wn-html,
+.wn-editor .cm-editor .wn-hang,
+.wn-editor .cm-editor .wn-pre {
+  font-variant-ligatures: none;
 }

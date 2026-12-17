@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" data-vault-hue="coral">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WNotes editor</title>
+    <!-- The page around the editor (src/editor/demo.tsx). The editor's own styles are src/editor/editor.css. -->
+    <style>
+      html, body, #root { height: 100%; margin: 0; }
+      body { background: var(--win); color: var(--tx); font: var(--fs-md) / 1.5 var(--f-ui); -webkit-font-smoothing: antialiased; overflow: hidden; }
+      * { box-sizing: border-box; }
+      .demo { display: grid; grid-template-columns: 200px minmax(0, 1fr) 240px; gap: var(--s-4); height: 100%; padding: var(--s-4); }
+      .demo h4 { margin: var(--s-4) 0 var(--s-2); font: 600 var(--fs-xs) / 1 var(--f-ui); letter-spacing: 0.09em; text-transform: uppercase; color: var(--tx-3); }
+      .demo-side, .demo-log { overflow: auto; font-size: var(--fs-sm); color: var(--tx-2); }
+      .demo-side > button { display: block; width: 100%; text-align: left; margin-bottom: var(--s-1); padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-md); background: var(--card); color: var(--tx-2); font: inherit; }
+      .demo-side > button.on { background: var(--raised); color: var(--tx); }
+      .demo-side label { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-1); }
+      .demo-side input[type="number"], .demo-side select { width: 72px; background: var(--card); color: var(--tx); border: 1px solid var(--line); border-radius: var(--r-sm); font: inherit; }
+      .demo-cmds { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+      .demo-cmds button { padding: 2px var(--s-2); border: 0; border-radius: var(--r-sm); background: var(--card); color: var(--tx-2); font: var(--fs-xs) var(--f-mono); }
+      .demo-sheet { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--card); border-radius: var(--r-xl); box-shadow: var(--shadow-sheet); overflow: hidden; }
+      .demo-sheet::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--hue); }
+      .demo-head { width: 100%; max-width: calc(72ch + 88px); margin: 26px auto var(--s-2); padding: 0 44px; font: 16px var(--f-ui); }
+      .demo-title { margin: 0; font: 700 var(--fs-3xl) / 1.12 var(--f-display); letter-spacing: -0.018em; }
+      .demo-editor { flex: 1; min-height: 0; }
+      .demo-foot { padding: var(--s-2) var(--s-4); border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--tx-3); font-variant-numeric: tabular-nums; }
+      .demo-log div { padding: 2px 0; font: var(--fs-xs) var(--f-mono); word-break: break-all; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/editor/demo.tsx"></script>
+  </body>
+</html>
