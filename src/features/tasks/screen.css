@@ -1,0 +1,224 @@
+/* The Tasks screen: its bar, its counts, the place its views scroll in, and what it says when empty. */
+.tk {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ── the bar: the same measures as the board's ─────────────────────────────── */
+.tk-bar {
+  height: var(--bar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 22px;
+}
+.tk-bar-name {
+  flex: none;
+  margin-right: 14px;
+}
+.tk-title {
+  font: 700 25px / 1.2 var(--f-display);
+  letter-spacing: -0.01em;
+}
+.tk-bar-filters {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  /* room for the focus ring, which a scrolling box would cut */
+  padding: 5px 4px;
+  margin-left: -4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tk-bar-filters::-webkit-scrollbar {
+  display: none;
+}
+.tk-bar-filters .chip:disabled {
+  opacity: 0.45;
+}
+.tk-bar-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* ── how much there is ─────────────────────────────────────────────────────── */
+.tk-counts {
+  height: 28px;
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: 0 22px;
+  font-size: var(--fs-sm);
+  line-height: 1.2;
+}
+.tk-counts-in {
+  display: flex;
+  white-space: nowrap;
+}
+.tk-counts-in > * {
+  font-weight: 600;
+}
+.tk-counts-in > * + *::before {
+  content: "·";
+  margin: 0 0.7em;
+  color: var(--tx-3);
+}
+.tk-counts-in b {
+  color: var(--tx-2);
+}
+.tk-counts [data-tone="overdue"] {
+  color: var(--bad);
+}
+.tk-counts [data-tone="today"] {
+  color: var(--warn);
+}
+.tk-counts-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  white-space: nowrap;
+}
+.tk-counts-done .ring {
+  --ring: 14px;
+  font-size: inherit;
+  letter-spacing: 0.04em;
+  margin-top: -1px;
+}
+
+/* a number that ticks */
+.tk-count {
+  display: inline-grid;
+  justify-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.tk-count > span {
+  grid-area: 1 / 1;
+}
+
+/* ── a choice between a few: the marker slides ─────────────────────────────── */
+.tk-seg {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.tk-seg-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 9px;
+  border-radius: 8px;
+  color: var(--tx-3);
+  font: 500 12.5px / 1 var(--f-ui);
+  white-space: nowrap;
+  transition: color var(--t-fade) var(--ease);
+  --icon: 15px;
+}
+.tk-seg-item:hover {
+  color: var(--tx-2);
+}
+.tk-seg-item[aria-pressed="true"] {
+  color: var(--tx);
+}
+.tk-seg-on {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+}
+.tk-seg-item > :not(.tk-seg-on) {
+  position: relative;
+}
+
+/* ── where the views scroll ────────────────────────────────────────────────── */
+.tk-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  --tk-pad-top: 6px;
+  padding: var(--tk-pad-top) 22px 96px;
+}
+.tk-scroll[data-view="board"] {
+  padding-bottom: 22px;
+}
+/* the board fills the window, so that a whole column is a place to drop */
+.tk-scroll[data-view="board"] .tk-board {
+  min-height: 100%;
+}
+
+/* ── nothing to show ───────────────────────────────────────────────────────── */
+.tk-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-5) var(--s-5) 12vh;
+  text-align: center;
+}
+.tk-empty[data-kind="note"] {
+  padding: var(--s-6) var(--s-5);
+}
+.tk-empty-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: var(--r-xl);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  display: grid;
+  place-items: center;
+  color: var(--vault);
+  margin-bottom: var(--s-3);
+  --icon: 26px;
+}
+.tk-empty h2 {
+  font: 700 var(--fs-2xl) / 1.2 var(--f-display);
+  letter-spacing: -0.01em;
+}
+.tk-empty p {
+  max-width: 380px;
+  font: 400 var(--fs-lg) / 1.5 var(--f-ui);
+  color: var(--tx-2);
+  margin-bottom: var(--s-4);
+}
+.tk-empty code {
+  font: 500 0.88em / 1 var(--f-mono);
+  color: var(--tx);
+  background: var(--raised);
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  white-space: pre;
+}
+.tk-syntax {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-2);
+  max-width: 480px;
+}
+.tk-syntax code {
+  display: block;
+  font-size: var(--fs-sm);
+  color: var(--tx-2);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  border-radius: var(--r-md);
+  padding: 9px 11px;
+}

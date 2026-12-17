@@ -1,0 +1,158 @@
+/* When a task is due, and the small calendar that sets it. */
+.tk-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  flex: none;
+  padding: 0 7px 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--tx-2);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    box-shadow var(--t-fade) var(--ease),
+    opacity var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+  --icon: 13px;
+}
+.tk-due:hover,
+.tk-due.open {
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.tk-due:active {
+  transform: scale(0.95);
+}
+/* meaning, apart from identity: late is red, today is amber */
+.tk-due[data-tone="overdue"] {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 13%, transparent);
+}
+.tk-due[data-tone="today"] {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 13%, transparent);
+}
+.tk-due[data-tone="overdue"]:hover,
+.tk-due[data-tone="overdue"].open {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 45%, transparent);
+}
+.tk-due[data-tone="today"]:hover,
+.tk-due[data-tone="today"].open {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent);
+}
+/* no date yet: the way to set one */
+.tk-due-add {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  background: none;
+  color: var(--tx-3);
+}
+.tk-due-add:hover,
+.tk-due-add.open {
+  background: var(--raised);
+}
+/* in a row it shows when the row is pointed at or reached with the keyboard */
+.tk-row > .tk-due-add {
+  opacity: 0;
+}
+.tk-row:hover > .tk-due-add,
+.tk-row > .tk-due-add:focus-visible,
+.tk-row > .tk-due-add.open {
+  opacity: 1;
+}
+
+/* ── the picker ────────────────────────────────────────────────────────────── */
+.tk-picker {
+  padding: var(--s-3);
+  border-radius: var(--r-lg);
+}
+.tk-cal {
+  display: grid;
+  gap: 10px;
+  width: 252px;
+}
+.tk-cal-quick {
+  display: flex;
+  gap: 6px;
+}
+.tk-cal-quick .chip {
+  flex: 1;
+  height: 26px;
+  padding: 0 var(--s-2);
+  justify-content: center;
+  font-size: var(--fs-sm);
+}
+.tk-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tk-cal-month {
+  flex: 1;
+  padding-left: 9px;
+  font: 600 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx);
+}
+.tk-cal-week,
+.tk-cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+.tk-cal-week {
+  margin-bottom: -6px;
+}
+.tk-cal-week span {
+  height: 22px;
+  text-align: center;
+  font: 600 var(--fs-xs) / 22px var(--f-ui);
+  color: var(--tx-3);
+}
+.tk-day {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: var(--r-md);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--tx);
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    transform var(--t-snap) var(--spring-snap);
+}
+.tk-day.out {
+  color: var(--tx-3);
+}
+.tk-day:hover {
+  background: var(--raised);
+}
+.tk-day:active {
+  transform: scale(0.88);
+  transition-duration: var(--t-press);
+}
+.tk-day.today {
+  color: var(--hue);
+  box-shadow: inset 0 0 0 1.5px var(--hue-line);
+}
+/* the day it is due, in its notebook's hue */
+.tk-day[aria-pressed="true"] {
+  background: var(--hue);
+  color: var(--tx-on-hue);
+  font-weight: 700;
+  box-shadow: none;
+}
+.tk-cal-time .field-box {
+  height: 34px;
+  font-variant-numeric: tabular-nums;
+}
+.tk-cal-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -2px;
+}
