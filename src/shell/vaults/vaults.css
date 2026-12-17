@@ -1,0 +1,482 @@
+/* The vault picker and the unlock. */
+.picker {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 56px var(--s-5) 9vh;
+  background:
+    radial-gradient(62% 56% at 50% 44%, var(--card), transparent 72%),
+    var(--win);
+}
+.pk-stage {
+  width: 100%;
+  max-width: 1040px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.pk-h {
+  text-align: center;
+  margin-bottom: 62px;
+  transition:
+    opacity var(--t-fade) var(--ease),
+    transform var(--t-soft) var(--spring-soft);
+}
+.pk-h h2,
+.pk-empty h2 {
+  font: 700 36px / 1.1 var(--f-display);
+  letter-spacing: -0.018em;
+}
+.pk-h p,
+.pk-empty p {
+  margin-top: 11px;
+  font: 400 var(--fs-lg) / 1.4 var(--f-ui);
+  color: var(--tx-2);
+}
+
+/* ── the orbs ──────────────────────────────────────────────────────────────── */
+.pk-orbs {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 20px 48px;
+  width: 100%;
+}
+.pk-orbs[data-count="some"] {
+  --orb: 96px;
+  gap: 16px 20px;
+}
+.pk-orbs[data-count="many"] {
+  --orb: 72px;
+  gap: 12px 8px;
+}
+.pv {
+  position: relative;
+  transform: translate(var(--dx, 0px), var(--dy, 0px)) scale(var(--sc, 1));
+  transition:
+    transform var(--t-spring) var(--spring),
+    opacity var(--t-fade) var(--ease);
+}
+.pv-open {
+  width: 184px;
+  padding: 10px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 24px;
+  text-align: center;
+}
+.pk-orbs[data-count="some"] .pv-open {
+  width: 156px;
+}
+.pk-orbs[data-count="many"] .pv-open {
+  width: 132px;
+}
+.pv-float {
+  position: relative;
+  display: block;
+  animation: float var(--t-float) ease-in-out infinite;
+  transition: transform var(--t-snap) var(--spring-snap);
+}
+.pk-slot:nth-child(3n + 2) .pv-float {
+  animation-delay: calc(var(--t-float) * -0.34);
+}
+.pk-slot:nth-child(3n) .pv-float {
+  animation-delay: calc(var(--t-float) * -0.66);
+}
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(-5px);
+  }
+  50% {
+    transform: translateY(5px);
+  }
+}
+.pv-open:hover .orb {
+  filter: brightness(1.08);
+}
+.pv-open:active .orb {
+  transform: scale(0.96);
+}
+.pv .orb {
+  transition:
+    transform var(--t-snap) var(--spring-snap),
+    filter var(--t-fade) var(--ease);
+}
+.pv-name {
+  margin-top: 26px;
+  max-width: 100%;
+  font: 700 23px / 1.15 var(--f-display);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pk-orbs[data-count="some"] .pv-name {
+  margin-top: 18px;
+  font-size: 19px;
+}
+.pk-orbs[data-count="many"] .pv-name {
+  margin-top: 14px;
+  font-size: var(--fs-lg);
+}
+.pv small {
+  margin-top: 10px;
+  font: 400 var(--fs-md) / 1.25 var(--f-ui);
+  color: var(--tx-3);
+  transition: opacity var(--t-fade) var(--ease);
+}
+.pv-more {
+  position: absolute;
+  top: 4px;
+  right: 12px;
+  opacity: 0;
+}
+.pv:hover .pv-more,
+.pv-more:focus-visible {
+  opacity: 1;
+}
+.pv-warn {
+  position: absolute;
+  right: 3%;
+  bottom: 3%;
+  width: 26%;
+  height: 26%;
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 50%;
+  background: var(--win);
+  color: var(--warn);
+  display: grid;
+  place-items: center;
+}
+.pv-warn svg {
+  width: 54%;
+  height: 54%;
+}
+.pv[data-status="damaged"] .orb,
+.pv[data-status="missing"] .orb {
+  filter: grayscale(0.75);
+  opacity: 0.5;
+}
+.pk-ghost {
+  width: 124px;
+  height: 124px;
+  margin: 10px 30px 70px;
+  border-radius: 50%;
+  background: var(--raised);
+}
+
+/* one vault picked: it comes to the center, the others step back */
+.picker.picked .pk-h,
+.picker.picked .pk-f {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+.picker.picked .pv:not(.sel) {
+  opacity: 0.2;
+  pointer-events: none;
+  --sc: 0.8;
+}
+.pv.sel {
+  --sc: 1.08;
+  z-index: 1;
+  transform: translate(var(--dx, 0px), calc(var(--dy, 0px) - 34px)) scale(var(--sc, 1));
+}
+.pv.sel small,
+.pv.sel .pv-more {
+  opacity: 0;
+  pointer-events: none;
+}
+/* the flood has taken the orb: the flying one is drawn in its place */
+.picker.flooding .pv.sel .orb {
+  visibility: hidden;
+}
+.picker.flooding .pk-under,
+.picker.flooding .pk-back {
+  opacity: 0;
+  transition: opacity var(--t-fade) var(--ease);
+}
+
+/* ── under the picked vault ────────────────────────────────────────────────── */
+.pk-under {
+  width: 100%;
+  min-height: 132px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+.pw {
+  width: 304px;
+  max-width: 100%;
+  margin-top: 6px;
+  animation: rise var(--t-spring) var(--spring) var(--t-press) backwards;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+}
+.pwf {
+  position: relative;
+  height: 50px;
+  border-radius: 15px;
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1.5px var(--hue),
+    0 0 0 4px color-mix(in srgb, var(--hue) 16%, transparent);
+  display: flex;
+  align-items: center;
+  padding: 0 7px 0 15px;
+  gap: 11px;
+  color: var(--tx-3);
+  cursor: text;
+}
+.pwf:has(:disabled) {
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+.pwd {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 20px;
+  overflow: hidden;
+}
+.pwd i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tx);
+  flex: none;
+}
+.pwd-hint {
+  font: 400 14px / 1 var(--f-ui);
+  color: var(--tx-3);
+  order: 1;
+}
+.pwd .pwd-caret {
+  display: none;
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  background: var(--hue);
+  animation: blink var(--t-blink) steps(1) infinite;
+}
+.pwf:focus-within .pwd-caret {
+  display: block;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+.pw-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  border: 0;
+  cursor: text;
+}
+.pw-go {
+  position: relative;
+  z-index: 1;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-md);
+  background: var(--hue);
+  color: var(--tx-on-hue);
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition:
+    transform var(--t-press) var(--ease),
+    opacity var(--t-fade) var(--ease);
+}
+.pw-go svg {
+  stroke-width: 2.2px;
+}
+.pw-go:disabled {
+  opacity: 0.5;
+}
+.pw-go:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.pw-note {
+  margin-top: 13px;
+  text-align: center;
+  font: 400 12.5px / 1.4 var(--f-ui);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+}
+.pw-note.bad {
+  color: var(--bad);
+}
+.pw-note b {
+  font-weight: 600;
+}
+.pw .linkbtn {
+  display: block;
+  margin: 10px auto 0;
+  font: 400 12.5px / 1.3 var(--f-ui);
+}
+.pv-trouble {
+  width: 460px;
+  max-width: 100%;
+  padding: 14px var(--s-4) var(--s-4);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  gap: var(--s-2);
+  animation: rise var(--t-spring) var(--spring) backwards;
+}
+.pv-trouble b {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font: 600 var(--fs-lg) / 1.2 var(--f-display);
+  --icon: 16px;
+}
+.pv-trouble b svg {
+  color: var(--warn);
+}
+.pv-trouble p {
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
+}
+.pv-trouble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: 4px;
+}
+
+/* ── around the orbs ───────────────────────────────────────────────────────── */
+.pk-f {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  transition:
+    opacity var(--t-fade) var(--ease),
+    transform var(--t-soft) var(--spring-soft);
+}
+.pk-n {
+  position: absolute;
+  left: var(--s-5);
+  bottom: 22px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 400 12.5px / 1 var(--f-ui);
+  color: var(--tx-3);
+  --icon: 14px;
+}
+.pk-back {
+  position: absolute;
+  left: var(--s-4);
+  top: 14px;
+}
+.pk-error {
+  position: absolute;
+  top: var(--s-4);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 48px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--bad) 13%, var(--card));
+  color: var(--tx);
+  font: 500 var(--fs-md) / 1.4 var(--f-ui);
+  --icon: 16px;
+}
+.pk-error > svg {
+  color: var(--bad);
+}
+.pk-empty {
+  max-width: 460px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.pk-first {
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--line-strong);
+  display: grid;
+  place-items: center;
+  color: var(--tx-3);
+  margin-bottom: 34px;
+  --icon: 30px;
+  transition:
+    color var(--t-fade) var(--ease),
+    border-color var(--t-fade) var(--ease),
+    transform var(--t-snap) var(--spring-snap);
+}
+.pk-first:hover {
+  color: var(--tx);
+  border-color: var(--tx-3);
+  transform: scale(1.04);
+}
+.pk-empty .pk-f {
+  margin-top: 30px;
+}
+
+/* ── the recovery key ──────────────────────────────────────────────────────── */
+.rkey {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: 14px;
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--vault);
+  --icon: 20px;
+}
+.rkey code {
+  flex: 1;
+  min-width: 0;
+  font: 500 19px / 1.5 var(--f-mono);
+  letter-spacing: 0.02em;
+  color: var(--tx);
+  overflow-wrap: anywhere;
+}
+.way {
+  padding: var(--s-4);
+  border-radius: 14px;
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  gap: var(--s-3);
+}
+.way h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font: 650 var(--fs-lg) / 1.2 var(--f-display);
+  color: var(--tx);
+  --icon: 16px;
+}
+.way h3 svg {
+  color: var(--tx-3);
+}
