@@ -86,6 +86,13 @@ mod tests {
     use crate::store::tests::device;
     use crate::store::Store;
 
+    /// An attachment that says it is a page, as an import or a shared note can bring.
+    fn store_page(session: &Mutex<Session>) -> String {
+        let mut session = session.lock().unwrap();
+        let store = session.store().unwrap();
+        store.add_attachment(1, "page.html", "text/html", b"<script>invoke()</script>").unwrap().id
+    }
+
     fn get(session: &Mutex<Session>, id: &str, range: Option<&str>) -> Response<Vec<u8>> {
         let mut request = Request::builder().uri(format!("{SCHEME}://localhost/{id}"));
         if let Some(range) = range {
@@ -102,6 +109,21 @@ mod tests {
         let odd = store.add_attachment(1, "odd", "not a\nmime", b"x").unwrap();
         let session = Mutex::new(Session::default());
         session.lock().unwrap().open(store);
+
+        // On every answer that carries an attachment's bytes or speaks of them:
+        // these two headers are all that keeps an HTML or SVG attachment, opened
+        // as a page, from running with the app's own commands.
+        let inert = |response: &Response<Vec<u8>>| {
+            assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
+            assert_eq!(response.headers()[CONTENT_SECURITY_POLICY], "default-src 'none'; sandbox");
+        };
+        let page = store_page(&session);
+        for range in [None, Some("bytes=0-3"), Some("bytes=2-"), Some("bytes=-3"), Some("bytes=999-"), Some("lines=1-2")] {
+            for id in [&picture.id, &odd.id, &page] {
+                inert(&get(&session, id, range));
+            }
+        }
+        assert_eq!(get(&session, &page, None).headers()[CONTENT_TYPE], "text/html");
 
         let whole = get(&session, &picture.id, None);
         assert_eq!(whole.status(), StatusCode::OK);

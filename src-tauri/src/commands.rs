@@ -706,9 +706,18 @@ pub async fn install_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Re
 
 // ── small ones ────────────────────────────────────────────────────────────
 
+/// Text as a notification's body shows it on Linux, where several
+/// notification servers read the body as markup: a note's words are shown
+/// as written, never rendered.
+fn unmarked(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 /// A notification the person refused to allow is not a failure.
 #[tauri::command(async)]
 pub fn notify(app: AppHandle, title: String, body: String) -> Result<()> {
+    // The title is plain text to those servers: escaped, it would show the escapes.
+    let body = if cfg!(target_os = "linux") { unmarked(&body) } else { body };
     let notification = app.notification();
     let allowed = match notification.permission_state() {
         Ok(PermissionState::Granted) => true,
@@ -868,11 +877,27 @@ mod tests {
 
     #[test]
     fn the_pages_policy_lets_nothing_be_sent_or_embedded_elsewhere() {
-        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let csp = config["app"]["security"]["csp"].as_str().unwrap();
-        for directive in ["default-src 'self'", "form-action 'none'", "base-uri 'none'", "object-src 'none'", "frame-src 'self'"] {
-            assert!(csp.split(';').any(|part| part.trim() == directive), "{directive}");
+        let policy = |file: &str| -> String {
+            let config: Value = serde_json::from_str(file).unwrap();
+            config["app"]["security"]["csp"].as_str().expect("the file has its own policy").to_string()
+        };
+        let everywhere = policy(include_str!("../tauri.conf.json"));
+        let on_windows = policy(include_str!("../tauri.windows.conf.json"));
+        for csp in [&everywhere, &on_windows] {
+            for directive in ["default-src 'self'", "form-action 'none'", "base-uri 'none'", "object-src 'none'", "frame-src 'self'"] {
+                assert!(csp.split(';').any(|part| part.trim() == directive), "{directive}");
+            }
+            // The scheme forms of the attachments' and the commands' addresses, on every system.
+            assert!(csp.contains("img-src 'self' data: wnblob:") && csp.contains("connect-src 'self' ipc:"));
         }
+        // Their http forms are the app's own only on Windows. Anywhere else
+        // they are hosts like any other: a picture addressed to one would be
+        // asked of whatever listens there.
+        assert!(!everywhere.contains("http"), "{everywhere}");
+        let hosts: Vec<&str> = on_windows.split([' ', ';']).filter(|word| word.starts_with("http")).collect();
+        assert_eq!(hosts, ["http://ipc.localhost", "http://wnblob.localhost", "http://wnblob.localhost"]);
+        // Nothing else differs between the two.
+        assert_eq!(on_windows.replace(" http://ipc.localhost", "").replace(" http://wnblob.localhost", ""), everywhere);
     }
 
     #[test]
@@ -904,6 +929,14 @@ mod tests {
         picked.folder(Path::new(dir));
         check_patch(&picked, &patch(serde_json::json!({ "backupDir": dir, "editorSize": 18 }))).unwrap();
         check_patch(&picked, &patch(serde_json::json!({ "backupDir": null }))).unwrap();
+    }
+
+    #[test]
+    fn a_notifications_words_are_not_markup() {
+        assert_eq!(unmarked("<b>Call</b> Tom & Jerry <a href=\"https://example.com\">now</a>"), "&lt;b&gt;Call&lt;/b&gt; Tom &amp; Jerry &lt;a href=\"https://example.com\"&gt;now&lt;/a&gt;");
+        // What already looks escaped is text too: it comes back out as it went in.
+        assert_eq!(unmarked("&lt;"), "&amp;lt;");
+        assert_eq!(unmarked("plain words, 100%"), "plain words, 100%");
     }
 
     #[test]
