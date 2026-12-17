@@ -1,139 +1,317 @@
-//! Shapes of the vault data.
-//!
-//! Serialized in camelCase so the TypeScript side consumes them without any
-//! translation. Timestamps are Unix milliseconds.
+//! The contract's shapes: `src/core/types.ts`, field by field. camelCase,
+//! times in Unix milliseconds. Change both together.
 
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Deserializer, Serialize};
+use zeroize::Zeroizing;
 
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Hue {
+    Coral,
+    Mint,
+    Sky,
+    Amber,
+    Orchid,
+    Lime,
+    Rose,
+    #[default]
+    Slate,
+}
+
+/// A record read from a log may come from another version of the app: a
+/// field it lacks takes its default instead of failing the read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Note {
+    pub id: String,
+    pub folder: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub icon: Option<String>,
+    pub color: Option<Hue>,
+    pub pinned: bool,
+    pub archived: bool,
+    pub template: bool,
+    pub daily: Option<String>,
+    pub created: i64,
+    pub updated: i64,
+    pub deleted: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Folder {
     pub id: String,
     pub name: String,
-    /// `None` at the root. Allows arbitrary nesting.
     pub parent: Option<String>,
-    pub order: i32,
+    pub order: f64,
+    pub icon: Option<String>,
+    pub color: Option<Hue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TodoItem {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Attachment {
     pub id: String,
-    pub text: String,
-    pub done: bool,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub created: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    #[default]
+    Updated,
+    Created,
+    Title,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    #[default]
+    Board,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VaultSettings {
+    pub sort: Sort,
+    pub density: Density,
+    pub views: BTreeMap<String, View>,
+    pub manual_order: Vec<String>,
+    pub daily_template: Option<String>,
+    pub daily_folder: Option<String>,
+    pub inbox: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum NoteKind {
-    Note,
-    Todo,
+pub enum VaultStatus {
+    Ok,
+    Legacy,
+    Damaged,
+    Missing,
 }
 
-/// `body` is used only when `kind == Note`; `items` only when `kind == Todo`.
-/// Both fields always exist so the JSON shape stays stable and an older vault
-/// keeps deserializing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Note {
+pub struct VaultEntry {
     pub id: String,
-    pub folder: Option<String>,
-    pub kind: NoteKind,
-    pub title: String,
-    #[serde(default)]
-    pub body: String,
-    #[serde(default)]
-    pub items: Vec<TodoItem>,
+    pub name: String,
+    pub color: Hue,
+    pub icon: Option<String>,
+    pub protected: bool,
     pub created: i64,
-    pub updated: i64,
+    pub status: VaultStatus,
+    pub path: String,
+    pub external: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct Vault {
-    pub folders: Vec<Folder>,
+pub struct VaultState {
     pub notes: Vec<Note>,
+    pub folders: Vec<Folder>,
+    pub attachments: Vec<Attachment>,
+    pub settings: VaultSettings,
 }
 
-impl Vault {
-    pub fn new_empty() -> Self {
-        Self::default()
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    pub entry: VaultEntry,
+    pub state: VaultState,
+    pub recovery_key: Option<Zeroizing<String>>,
+}
+
+/// What `setPassword` answers.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasswordSet {
+    pub entry: VaultEntry,
+    pub recovery_key: Option<Zeroizing<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionMeta {
+    pub rev: String,
+    pub at: i64,
+    pub device: String,
+    pub title: String,
+    pub size: u64,
+}
+
+/// `describeVault`'s patch. `icon` tells "leave it" (absent) from "none" (`null`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct VaultPatch {
+    pub name: Option<String>,
+    pub color: Option<Hue>,
+    #[serde(deserialize_with = "present")]
+    pub icon: Option<Option<String>>,
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EditorFont {
+    #[default]
+    Sans,
+    Serif,
+    Mono,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupEvery {
+    Never,
+    #[default]
+    Daily,
+    Weekly,
+}
+
+/// Its `Default` is `DEFAULT_APP_SETTINGS` in `types.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub editor_font: EditorFont,
+    pub editor_size: f64,
+    pub editor_width: f64,
+    pub spellcheck: bool,
+    pub auto_lock_minutes: f64,
+    pub lock_on_sleep: bool,
+    pub privacy_screen: bool,
+    pub backup_dir: Option<String>,
+    pub backup_every: BackupEvery,
+    pub ai_endpoint: String,
+    pub ai_model: Option<String>,
+    pub keymap: BTreeMap<String, String>,
+    pub capture_shortcut: String,
+    pub layout: BTreeMap<String, serde_json::Value>,
+    pub last_vault: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            editor_font: EditorFont::Sans,
+            editor_size: 16.0,
+            editor_width: 72.0,
+            spellcheck: false,
+            auto_lock_minutes: 15.0,
+            lock_on_sleep: true,
+            privacy_screen: false,
+            backup_dir: None,
+            backup_every: BackupEvery::Daily,
+            ai_endpoint: "http://localhost:11434".into(),
+            ai_model: None,
+            keymap: BTreeMap::new(),
+            capture_shortcut: "CommandOrControl+Shift+Space".into(),
+            layout: BTreeMap::new(),
+            last_vault: None,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::collections::HashSet;
 
     #[test]
-    fn empty_vault_has_no_folders_or_notes() {
-        let v = Vault::new_empty();
-        assert!(v.folders.is_empty());
-        assert!(v.notes.is_empty());
-    }
-
-    #[test]
-    fn note_kind_serializes_lowercase() {
-        assert_eq!(serde_json::to_string(&NoteKind::Note).unwrap(), "\"note\"");
-        assert_eq!(serde_json::to_string(&NoteKind::Todo).unwrap(), "\"todo\"");
-    }
-
-    #[test]
-    fn fields_serialize_in_camel_case() {
-        let v = Vault {
-            folders: vec![Folder {
-                id: "f".into(),
-                name: "Work".into(),
-                parent: None,
-                order: 0,
-            }],
-            notes: vec![],
+    fn a_note_serializes_with_the_contracts_field_names() {
+        let note = Note {
+            id: "n".into(),
+            color: Some(Hue::Coral),
+            deleted: Some(5),
+            ..Note::default()
         };
-        let json = serde_json::to_string(&v).unwrap();
-        assert!(json.contains("\"folders\""));
-        assert!(json.contains("\"parent\":null"));
+        assert_eq!(
+            serde_json::to_value(&note).unwrap(),
+            json!({
+                "id": "n", "folder": null, "title": "", "body": "", "icon": null,
+                "color": "coral", "pinned": false, "archived": false, "template": false,
+                "daily": null, "created": 0, "updated": 0, "deleted": 5
+            })
+        );
     }
 
     #[test]
-    fn vault_survives_a_json_round_trip() {
-        let mut v = Vault::new_empty();
-        v.folders.push(Folder {
-            id: new_id(),
-            name: "Work".into(),
-            parent: None,
-            order: 0,
-        });
-        v.notes.push(Note {
-            id: new_id(),
-            folder: Some(v.folders[0].id.clone()),
-            kind: NoteKind::Todo,
-            title: "Checklist".into(),
-            body: String::new(),
-            items: vec![TodoItem {
-                id: new_id(),
-                text: "Sign".into(),
-                done: true,
-            }],
-            created: 1,
-            updated: 2,
-        });
-        let json = serde_json::to_vec(&v).unwrap();
-        let back: Vault = serde_json::from_slice(&json).unwrap();
-        assert_eq!(v, back);
+    fn a_record_missing_fields_still_reads() {
+        let note: Note = serde_json::from_value(json!({ "id": "n", "title": "T" })).unwrap();
+        assert_eq!(note.title, "T");
+        assert_eq!(note.deleted, None);
+        let settings: VaultSettings = serde_json::from_value(json!({ "sort": "title" })).unwrap();
+        assert_eq!(settings.sort, Sort::Title);
+        assert_eq!(settings.density, Density::Comfortable);
     }
 
     #[test]
-    fn a_note_without_body_or_items_still_deserializes() {
-        let json = r#"{"id":"a","folder":null,"kind":"note","title":"T",
-                       "created":1,"updated":1}"#;
-        let n: Note = serde_json::from_str(json).unwrap();
-        assert_eq!(n.body, "");
-        assert!(n.items.is_empty());
+    fn the_default_vault_settings_are_the_contracts() {
+        assert_eq!(
+            serde_json::to_value(VaultSettings::default()).unwrap(),
+            json!({
+                "sort": "updated", "density": "comfortable", "views": {}, "manualOrder": [],
+                "dailyTemplate": null, "dailyFolder": null, "inbox": null
+            })
+        );
+    }
+
+    #[test]
+    fn the_default_app_settings_are_the_contracts() {
+        assert_eq!(
+            serde_json::to_value(AppSettings::default()).unwrap(),
+            json!({
+                "editorFont": "sans", "editorSize": 16.0, "editorWidth": 72.0,
+                "spellcheck": false, "autoLockMinutes": 15.0, "lockOnSleep": true,
+                "privacyScreen": false, "backupDir": null, "backupEvery": "daily",
+                "aiEndpoint": "http://localhost:11434", "aiModel": null, "keymap": {},
+                "captureShortcut": "CommandOrControl+Shift+Space", "layout": {},
+                "lastVault": null
+            })
+        );
+    }
+
+    #[test]
+    fn a_patch_tells_no_icon_from_an_untouched_icon() {
+        let untouched: VaultPatch = serde_json::from_value(json!({ "name": "A" })).unwrap();
+        assert_eq!(untouched.icon, None);
+        let cleared: VaultPatch = serde_json::from_value(json!({ "icon": null })).unwrap();
+        assert_eq!(cleared.icon, Some(None));
+        let set: VaultPatch = serde_json::from_value(json!({ "icon": "star" })).unwrap();
+        assert_eq!(set.icon, Some(Some("star".into())));
     }
 
     #[test]

@@ -1,0 +1,1333 @@
+//! An open vault: every log's revisions in memory, and this computer's own
+//! log to append to. Nothing here knows about passwords: it is handed the
+//! data key, or none for an unprotected vault.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use crate::crypto::{self, Key};
+use crate::disk::{self, with_suffix};
+use crate::error::{Code, CoreError, Result};
+use crate::fold::{
+    self, conflict_copies, device_name, key, note_of, record_of, revisions_of, Index, RecordKey,
+    Rev, BLOB, DEVICE, FOLDER, NOTE, PURGE, SETTINGS, SETTINGS_ID,
+};
+use crate::log::{self, Frame, Tail};
+use crate::model::{new_id, Attachment, Folder, Note, VaultSettings, VaultState, VersionMeta};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long a note stays in the trash before the core purges it.
+pub const TRASH_MS: i64 = 30 * DAY_MS;
+/// How long a note's older revisions are kept.
+pub const HISTORY_MS: i64 = 30 * DAY_MS;
+/// Compacting keeps one revision of a note per this much time.
+pub const THIN_MS: i64 = 10 * 60 * 1000;
+pub const MAX_BLOB: usize = 50 * 1024 * 1024;
+
+pub const LOG_DIR: &str = "log";
+pub const BLOB_DIR: &str = "blobs";
+/// A file rewritten for a change of protection waits under one of these
+/// until `vault.json` says the change happened.
+const NEXT_SEALED: &str = "sealed-next";
+const NEXT_PLAIN: &str = "plain-next";
+
+/// This computer, as a vault's logs know it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    vault: String,
+    key: Option<Key>,
+    device: Device,
+    /// Every log's frames; each device's in the order its log holds them.
+    revs: Vec<Rev>,
+    index: Index,
+    /// The highest clock seen in any log.
+    clock: u64,
+    /// This computer's log as this store left it: how many frames, and how
+    /// many bytes. A file of another length is no longer the one it left.
+    own_frames: u64,
+    own_len: u64,
+}
+
+fn files_in(dir: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(CoreError::io("read the vault's folder")(e)),
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    files.sort();
+    Ok(files)
+}
+
+fn extension(path: &Path) -> Option<&str> {
+    path.extension().and_then(|e| e.to_str())
+}
+
+/// Ids from the WebView end up in frames, never in paths; this only keeps
+/// nonsense out of the log.
+fn check_id(id: &str) -> Result<()> {
+    if id.is_empty() || id.len() > 128 || id.chars().any(char::is_control) {
+        return Err(CoreError::invalid("That record has no usable id."));
+    }
+    Ok(())
+}
+
+fn value<T: Serialize>(record: &T) -> Result<Value> {
+    serde_json::to_value(record).map_err(|_| CoreError::invalid("That record cannot be saved."))
+}
+
+/// Finishes or undoes a change of protection the app did not finish: files
+/// rewritten for what `vault.json` now says go in place, and files rewritten
+/// for a change that was never committed go away.
+fn settle(dir: &Path, protected: bool) -> Result<()> {
+    let (wanted, stale) = if protected {
+        (NEXT_SEALED, NEXT_PLAIN)
+    } else {
+        (NEXT_PLAIN, NEXT_SEALED)
+    };
+    let io = CoreError::io("finish changing the vault's protection");
+    for folder in [LOG_DIR, BLOB_DIR] {
+        for path in files_in(&dir.join(folder))? {
+            if extension(&path) == Some(wanted) {
+                fs::rename(&path, path.with_extension("")).map_err(&io)?;
+            } else if extension(&path) == Some(stale) {
+                disk::remove_if_exists(&path).map_err(&io)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Reads every log and folds them. `now` decides which trashed notes
+    /// have had their thirty days.
+    pub fn open(
+        dir: &Path,
+        vault: &str,
+        key: Option<Key>,
+        device: Device,
+        now: i64,
+    ) -> Result<Self> {
+        settle(dir, key.is_some())?;
+        let mut store = Self {
+            dir: dir.to_path_buf(),
+            vault: vault.to_string(),
+            key,
+            device,
+            revs: vec![],
+            index: Index::default(),
+            clock: 0,
+            own_frames: 0,
+            own_len: 0,
+        };
+        for path in files_in(&dir.join(LOG_DIR))? {
+            let Some(writer) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if extension(&path) != Some(log::EXTENSION) {
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(CoreError::io("read the vault's log"))?;
+            let own = writer == store.device.id;
+            let Some(read) = log::read(&bytes, store.key.as_ref(), vault, writer) else {
+                if own {
+                    return Err(CoreError::damaged(
+                        "This computer's log in the vault is not one the app wrote. Restore the vault from a backup.",
+                    ));
+                }
+                // Another computer's file that is not its log: nothing to trust in it.
+                continue;
+            };
+            if own {
+                // Another computer's tail may still be arriving: only our own is cut.
+                mend(&path, &bytes, &read, now)?;
+                store.own_frames = read.frames.len() as u64;
+                store.own_len = read.good as u64;
+            }
+            store.revs.extend(read.frames.into_iter().map(|frame| Rev {
+                device: writer.to_string(),
+                frame,
+            }));
+        }
+        store.clock = store.revs.iter().map(|r| r.frame.clock).max().unwrap_or(0);
+        store.index = Index::of(&store.revs);
+
+        let expired: Vec<String> = store
+            .state()
+            .notes
+            .into_iter()
+            .filter(|n| n.deleted.is_some_and(|at| now - at >= TRASH_MS))
+            .map(|n| n.id)
+            .collect();
+        if !expired.is_empty() {
+            store.purge_notes(now, &expired)?;
+        }
+        Ok(store)
+    }
+
+    pub fn vault_id(&self) -> &str {
+        &self.vault
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn is_protected(&self) -> bool {
+        self.key.is_some()
+    }
+
+    pub fn state(&self) -> VaultState {
+        fold::fold(&self.revs, &self.index)
+    }
+
+    fn log_path(&self, device: &str) -> PathBuf {
+        self.dir.join(LOG_DIR).join(format!("{device}.{}", log::EXTENSION))
+    }
+
+    /// A blob's id names a file, and it can come from another computer's log
+    /// or from the WebView: only the ids this app makes are followed.
+    fn blob_path(&self, id: &str) -> Result<PathBuf> {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Err(CoreError::missing("There is no such attachment."));
+        }
+        Ok(self.dir.join(BLOB_DIR).join(id))
+    }
+
+    /// Appends one revision for each record that changed, in a single write.
+    /// A record that was purged stays gone, and one that did not change
+    /// writes nothing.
+    fn write(&mut self, now: i64, records: Vec<(&str, String, Value)>) -> Result<()> {
+        let mut frames: Vec<Frame> = vec![];
+        let mut pending: HashMap<RecordKey, usize> = HashMap::new();
+        for (kind, id, data) in records {
+            let mut frame = Frame {
+                t: now,
+                clock: 0,
+                kind: kind.to_string(),
+                id,
+                base: None,
+                data,
+            };
+            let Some(record) = record_of(&frame) else {
+                continue;
+            };
+            if self.index.purged.contains(&record) {
+                continue;
+            }
+            // The same record twice in one call: the last one is the revision.
+            if let Some(&at) = pending.get(&record) {
+                frames[at].kind = frame.kind;
+                frames[at].data = frame.data;
+                continue;
+            }
+            let head = self.index.heads.get(&record).map(|&at| &self.revs[at]);
+            if head.is_some_and(|h| h.frame.data == frame.data) {
+                continue;
+            }
+            frame.base = head.map(|h| (h.frame.clock, h.device.clone()));
+            pending.insert(record, frames.len());
+            frames.push(frame);
+        }
+        if frames.is_empty() {
+            return Ok(());
+        }
+        // The first thing a computer writes to a vault is its own name.
+        let name = json!({ "name": self.device.name });
+        let known = self.index.heads.get(&key(DEVICE, &self.device.id)).map(|&at| &self.revs[at]);
+        if known.map_or(true, |k| k.frame.data != name) {
+            frames.insert(
+                0,
+                Frame {
+                    t: now,
+                    clock: 0,
+                    kind: DEVICE.to_string(),
+                    id: self.device.id.clone(),
+                    base: known.map(|k| (k.frame.clock, k.device.clone())),
+                    data: name,
+                },
+            );
+        }
+        for (n, frame) in frames.iter_mut().enumerate() {
+            frame.clock = self.clock + 1 + n as u64;
+        }
+        self.append(frames)
+    }
+
+    /// Whether this computer's log is still the file this store left: not
+    /// replaced by a sync service, nor written by another window of the app.
+    fn log_is_ours(&self) -> bool {
+        let on_disk = fs::metadata(self.log_path(&self.device.id)).map(|m| m.len()).unwrap_or(0);
+        on_disk == self.own_len
+    }
+
+    fn append(&mut self, frames: Vec<Frame>) -> Result<()> {
+        let me = self.device.id.clone();
+        // Appending to a file that is not the one read would bury its frames
+        // or ours: the save is refused, and reopening reads what is there.
+        if !self.log_is_ours() {
+            return Err(changed_on_disk());
+        }
+        let mut bytes = if self.own_len == 0 {
+            log::header(&self.vault, &me)
+        } else {
+            vec![]
+        };
+        for (n, frame) in frames.iter().enumerate() {
+            let index = self.own_frames + n as u64;
+            bytes.extend(log::encode(self.key.as_ref(), &self.vault, &me, index, frame)?);
+        }
+
+        let io = CoreError::io("save to the vault");
+        fs::create_dir_all(self.dir.join(LOG_DIR)).map_err(&io)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.log_path(&me))
+            .map_err(&io)?;
+        let written = file
+            .seek(SeekFrom::Start(self.own_len))
+            .and_then(|_| file.write_all(&bytes))
+            .and_then(|_| file.sync_data());
+        if let Err(e) = written {
+            // Half an append would hide every later one behind it.
+            let _ = file.set_len(self.own_len);
+            return Err(io(e));
+        }
+
+        self.own_len += bytes.len() as u64;
+        self.own_frames += frames.len() as u64;
+        for frame in frames {
+            self.clock = self.clock.max(frame.clock);
+            self.revs.push(Rev {
+                device: me.clone(),
+                frame,
+            });
+            self.index.add(&self.revs, self.revs.len() - 1);
+        }
+        Ok(())
+    }
+
+    pub fn put_notes(&mut self, now: i64, notes: &[Note]) -> Result<()> {
+        let mut records = vec![];
+        for note in notes {
+            check_id(&note.id)?;
+            records.push((NOTE, note.id.clone(), value(note)?));
+        }
+        self.write(now, records)
+    }
+
+    pub fn put_folders(&mut self, now: i64, folders: &[Folder]) -> Result<()> {
+        let mut records = vec![];
+        for folder in folders {
+            check_id(&folder.id)?;
+            records.push((FOLDER, folder.id.clone(), value(folder)?));
+        }
+        self.write(now, records)
+    }
+
+    pub fn put_settings(&mut self, now: i64, settings: &VaultSettings) -> Result<()> {
+        self.write(now, vec![(SETTINGS, SETTINGS_ID.to_string(), value(settings)?)])
+    }
+
+    pub fn remove_folders(&mut self, now: i64, ids: &[String]) -> Result<()> {
+        let mut records = vec![];
+        for id in ids {
+            check_id(id)?;
+            records.push((PURGE, id.clone(), json!({ "of": FOLDER })));
+        }
+        self.write(now, records)
+    }
+
+    /// Gone for good, history included: compacting drops what the logs hold.
+    pub fn purge_notes(&mut self, now: i64, ids: &[String]) -> Result<()> {
+        let mut records = vec![];
+        for id in ids {
+            check_id(id)?;
+            if !self.index.purged.contains(&key(NOTE, id)) {
+                // A conflict copy exists only through this note's revisions:
+                // it becomes a note of its own before they go.
+                for copy in conflict_copies(&revisions_of(&self.revs, id), &self.index) {
+                    records.push((NOTE, copy.id.clone(), value(&copy)?));
+                }
+            }
+            records.push((PURGE, id.clone(), json!({ "of": NOTE })));
+        }
+        self.write(now, records)
+    }
+
+    /// A note's older revisions, newest first, without the current one.
+    pub fn versions(&self, note: &str) -> Vec<VersionMeta> {
+        if self.index.purged.contains(&key(NOTE, note)) {
+            return vec![];
+        }
+        let mut revisions = revisions_of(&self.revs, note);
+        revisions.sort_by(|a, b| b.stamp().cmp(&a.stamp()));
+        revisions
+            .into_iter()
+            .skip(1)
+            .filter_map(|rev| {
+                let old = note_of(rev)?;
+                Some(VersionMeta {
+                    rev: format!("{}-{}", rev.frame.clock, rev.device),
+                    at: rev.frame.t,
+                    device: device_name(&self.revs, &self.index, &rev.device),
+                    title: old.title,
+                    size: old.body.chars().count() as u64,
+                })
+            })
+            .collect()
+    }
+
+    pub fn version(&self, note: &str, rev: &str) -> Result<Note> {
+        let gone = || CoreError::missing("That version of the note is no longer kept.");
+        if self.index.purged.contains(&key(NOTE, note)) {
+            return Err(gone());
+        }
+        let (clock, device) = rev.split_once('-').ok_or_else(gone)?;
+        let clock: u64 = clock.parse().map_err(|_| gone())?;
+        revisions_of(&self.revs, note)
+            .into_iter()
+            .find(|r| r.stamp() == (clock, device))
+            .and_then(note_of)
+            .ok_or_else(gone)
+    }
+
+    pub fn add_attachment(
+        &mut self,
+        now: i64,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<Attachment> {
+        // shortcut: a blob is sealed and opened whole in memory, so it stops at 50 MB; seal it in chunks when larger files matter.
+        if bytes.len() > MAX_BLOB {
+            return Err(CoreError::invalid(
+                "That file is larger than 50 MB, the most an attachment can be.",
+            ));
+        }
+        let attachment = Attachment {
+            id: new_id(),
+            name: name.to_string(),
+            mime: mime.to_string(),
+            size: bytes.len() as u64,
+            created: now,
+        };
+        let io = CoreError::io("save the attachment");
+        let path = self.blob_path(&attachment.id)?;
+        match &self.key {
+            Some(key) => {
+                let sealed = crypto::seal(key, attachment.id.as_bytes(), bytes)
+                    .map_err(|_| CoreError::new(Code::Io, "Could not encrypt the attachment."))?;
+                disk::write_atomic(&path, &sealed).map_err(&io)?;
+            }
+            None => disk::write_atomic(&path, bytes).map_err(&io)?,
+        }
+        // The file first: a record never names bytes that are not there.
+        self.write(now, vec![(BLOB, attachment.id.clone(), value(&attachment)?)])?;
+        Ok(attachment)
+    }
+
+    /// An attachment's description and its bytes, decrypted.
+    pub fn attachment(&self, id: &str) -> Result<(Attachment, Vec<u8>)> {
+        let missing = || CoreError::missing("There is no such attachment.");
+        let at = *self.index.heads.get(&key(BLOB, id)).ok_or_else(missing)?;
+        let attachment: Attachment =
+            serde_json::from_value(self.revs[at].frame.data.clone()).map_err(|_| missing())?;
+        let stored = fs::read(self.blob_path(id)?).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                CoreError::missing("The attachment's file is not in the vault's folder.")
+            }
+            _ => CoreError::io("read the attachment")(e),
+        })?;
+        let bytes = match &self.key {
+            Some(key) => crypto::open(key, id.as_bytes(), &stored)
+                .map_err(|_| CoreError::damaged("The attachment's file is damaged."))?
+                .to_vec(),
+            None => stored,
+        };
+        Ok((attachment, bytes))
+    }
+
+    /// Rewrites every log and blob for `key` beside the originals, runs
+    /// `commit` (which writes the `vault.json` that says so), then puts the
+    /// new files in place. Until `commit` nothing has changed; after it,
+    /// `settle` finishes the job at the next open if the app dies first.
+    pub fn recode(&mut self, key: Option<Key>, commit: impl FnOnce() -> Result<()>) -> Result<()> {
+        if !self.log_is_ours() {
+            return Err(changed_on_disk());
+        }
+        let suffix = if key.is_some() { NEXT_SEALED } else { NEXT_PLAIN };
+        let io = CoreError::io("rewrite the vault");
+
+        // Each log is read again from the disk, not taken from memory:
+        // another computer may have written to its own since this one read it.
+        for path in files_in(&self.dir.join(LOG_DIR))? {
+            let Some(device) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if extension(&path) != Some(log::EXTENSION) {
+                continue;
+            }
+            let old = fs::read(&path).map_err(&io)?;
+            let Some(read) = log::read(&old, self.key.as_ref(), &self.vault, device) else {
+                continue;
+            };
+            let mut bytes = log::header(&self.vault, device);
+            for (n, frame) in read.frames.iter().enumerate() {
+                bytes.extend(log::encode(key.as_ref(), &self.vault, device, n as u64, frame)?);
+            }
+            disk::write_atomic(&with_suffix(&path, suffix), &bytes).map_err(&io)?;
+        }
+
+        for path in files_in(&self.dir.join(BLOB_DIR))? {
+            let Some(id) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if uuid::Uuid::parse_str(id).is_err() {
+                continue;
+            }
+            let stored = fs::read(&path).map_err(&io)?;
+            let plain = match &self.key {
+                // A blob that does not open now would not open later either.
+                Some(old) => match crypto::open(old, id.as_bytes(), &stored) {
+                    Ok(plain) => plain,
+                    Err(_) => continue,
+                },
+                None => Zeroizing::new(stored),
+            };
+            let next = match &key {
+                Some(new) => crypto::seal(new, id.as_bytes(), &plain)
+                    .map_err(|_| CoreError::new(Code::Io, "Could not encrypt an attachment."))?,
+                None => plain.to_vec(),
+            };
+            disk::write_atomic(&with_suffix(&path, suffix), &next).map_err(&io)?;
+        }
+
+        commit()?;
+        settle(&self.dir, key.is_some())?;
+        if key.is_some() && self.key.is_none() {
+            // What `mend` set aside is readable text: it must not outlive the
+            // moment the vault gets a password.
+            for path in files_in(&self.dir.join(LOG_DIR))? {
+                if extension(&path).is_some_and(|e| e.starts_with("damaged-")) {
+                    disk::remove_if_exists(&path).map_err(&io)?;
+                }
+            }
+        }
+        self.key = key;
+        self.own_len = fs::metadata(self.log_path(&self.device.id)).map(|m| m.len()).unwrap_or(0);
+        Ok(())
+    }
+
+    /// Closing: rewrites this computer's log without what nothing needs any
+    /// more (the revisions of purged records, a note's revisions closer than
+    /// ten minutes to a kept one or older than thirty days, a superseded
+    /// revision of anything else). Atomic: the old log or the new one.
+    pub fn close(self, now: i64) -> Result<()> {
+        let me = self.device.id.as_str();
+        let own: Vec<&Rev> = self.revs.iter().filter(|r| r.device == me).collect();
+
+        // A revision something was made from is history; one nothing was made
+        // from is a head, or a conflict's other side, and always stays. What
+        // another computer's revision was made from stays too: its log cannot
+        // be told to point elsewhere.
+        let mut built_on: HashSet<(u64, &str)> = HashSet::new();
+        let mut built_on_elsewhere: HashSet<(u64, &str)> = HashSet::new();
+        for rev in &self.revs {
+            if let Some((clock, device)) = &rev.frame.base {
+                built_on.insert((*clock, device.as_str()));
+                if rev.device != me {
+                    built_on_elsewhere.insert((*clock, device.as_str()));
+                }
+            }
+        }
+
+        let mut keep = vec![false; own.len()];
+        let mut newer_kept: HashMap<RecordKey, i64> = HashMap::new();
+        let mut purges: HashSet<RecordKey> = HashSet::new();
+        for (n, rev) in own.iter().enumerate().rev() {
+            let frame = &rev.frame;
+            let Some(record) = record_of(frame) else {
+                // A later version's kind: not this one's to judge.
+                keep[n] = true;
+                continue;
+            };
+            keep[n] = if frame.kind == PURGE {
+                // The purge itself stays for ever: another log may still hold the record.
+                purges.insert(record.clone())
+            } else if self.index.purged.contains(&record) {
+                false
+            } else if !built_on.contains(&rev.stamp()) || built_on_elsewhere.contains(&rev.stamp()) {
+                true
+            } else {
+                frame.kind == NOTE
+                    && now - frame.t <= HISTORY_MS
+                    && newer_kept.get(&record).map_or(true, |&newer| newer - frame.t >= THIN_MS)
+            };
+            if keep[n] {
+                newer_kept.insert(record, frame.t);
+            }
+        }
+        // A log that is no longer the file this store left is not replaced.
+        if keep.iter().all(|kept| *kept) || !self.log_is_ours() {
+            return Ok(());
+        }
+
+        // A kept revision made from a dropped one now names what that one was made from.
+        let dropped: HashMap<(u64, &str), &Option<(u64, String)>> = own
+            .iter()
+            .zip(&keep)
+            .filter(|(_, kept)| !**kept)
+            .map(|(rev, _)| (rev.stamp(), &rev.frame.base))
+            .collect();
+        let mut frames: Vec<Frame> = own
+            .iter()
+            .zip(&keep)
+            .filter(|(_, kept)| **kept)
+            .map(|(rev, _)| {
+                let mut frame = rev.frame.clone();
+                for _ in 0..own.len() {
+                    let older = frame.base.as_ref().and_then(|(c, d)| dropped.get(&(*c, d.as_str())));
+                    match older {
+                        Some(older) => frame.base = (*older).clone(),
+                        None => break,
+                    }
+                }
+                frame
+            })
+            .collect();
+
+        // A clock is never used twice, and the next one is counted from what
+        // the logs hold: this log must still end above every clock it ever held.
+        let highest = own.iter().map(|r| r.frame.clock).max().unwrap_or(0);
+        if frames.last().map_or(true, |last| last.clock < highest) {
+            let known = self.index.heads.get(&key(DEVICE, me)).map(|&at| &self.revs[at]);
+            frames.push(Frame {
+                t: now,
+                clock: self.clock + 1,
+                kind: DEVICE.to_string(),
+                id: me.to_string(),
+                base: known.map(|k| (k.frame.clock, k.device.clone())),
+                data: json!({ "name": self.device.name }),
+            });
+        }
+
+        let mut bytes = log::header(&self.vault, me);
+        for (n, frame) in frames.iter().enumerate() {
+            bytes.extend(log::encode(self.key.as_ref(), &self.vault, me, n as u64, frame)?);
+        }
+        disk::write_atomic(&self.log_path(me), &bytes).map_err(CoreError::io("tidy the vault's log"))
+    }
+}
+
+fn changed_on_disk() -> CoreError {
+    CoreError::new(
+        Code::Io,
+        "The vault's files changed on disk while it was open. Close the vault and open it again.",
+    )
+}
+
+/// Where a log, or the part of one that did not read, is set aside: beside
+/// it, under a name no reader takes for a log.
+fn aside(path: &Path, now: i64) -> PathBuf {
+    path.with_extension(format!("damaged-{now}"))
+}
+
+/// Sets this computer's log aside, whole. For a conversion starting over:
+/// the log its first try left was written for a key that was never saved.
+pub fn set_log_aside(dir: &Path, device: &str, now: i64) -> Result<()> {
+    let path = dir.join(LOG_DIR).join(format!("{device}.{}", log::EXTENSION));
+    match fs::rename(&path, aside(&path, now)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(CoreError::io("set aside an unfinished conversion")(e))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Cuts from this computer's log what did not read, so the next append
+/// follows a whole frame. A frame cut short is an append that did not finish
+/// and is dropped. Whole frames that do not read are set aside first: they
+/// may be all that is left of real revisions. And when not one frame reads,
+/// nothing is touched: the log was written for another key or another
+/// protection (a `vault.json` that has not arrived yet, or an old one).
+fn mend(path: &Path, bytes: &[u8], read: &log::Read, now: i64) -> Result<()> {
+    if read.tail == Tail::Clean {
+        return Ok(());
+    }
+    let io = CoreError::io("repair this computer's log in the vault");
+    if read.tail == Tail::Unreadable {
+        if read.frames.is_empty() {
+            return Err(CoreError::damaged(
+                "This computer's part of the vault cannot be read with the vault's description. If the vault is in a synced folder, wait for it to finish syncing and open it again.",
+            ));
+        }
+        fs::write(aside(path, now), &bytes[read.good..]).map_err(&io)?;
+    }
+    let file = fs::OpenOptions::new().write(true).open(path).map_err(&io)?;
+    file.set_len(read.good as u64).and_then(|_| file.sync_all()).map_err(&io)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::crypto::random_key;
+
+    pub fn device(id: &str) -> Device {
+        Device {
+            id: id.into(),
+            name: format!("Computer {id}"),
+        }
+    }
+
+    pub fn note(id: &str, title: &str) -> Note {
+        Note {
+            id: id.into(),
+            title: title.into(),
+            body: format!("body of {title}"),
+            created: 1,
+            updated: 1,
+            ..Note::default()
+        }
+    }
+
+    pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    const VAULT: &str = "vault-1";
+    const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+
+    fn open(dir: &Path, key: &Option<Key>, who: &str, now: i64) -> Store {
+        Store::open(dir, VAULT, key.clone(), device(who), now).unwrap()
+    }
+
+    fn log_bytes(dir: &Path, who: &str) -> Vec<u8> {
+        fs::read(dir.join(LOG_DIR).join(format!("{who}.wnl"))).unwrap()
+    }
+
+    fn titles(state: &VaultState) -> Vec<String> {
+        let mut titles: Vec<String> = state.notes.iter().map(|n| n.title.clone()).collect();
+        titles.sort();
+        titles
+    }
+
+    fn both() -> [Option<Key>; 2] {
+        [None, Some(random_key())]
+    }
+
+    #[test]
+    fn what_is_written_is_there_when_the_vault_is_opened_again() {
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut store = open(d.path(), &key, A, 0);
+            assert_eq!(store.state(), VaultState::default());
+            let folder = Folder {
+                id: "f".into(),
+                name: "Work".into(),
+                order: 2.0,
+                ..Folder::default()
+            };
+            let settings = VaultSettings {
+                inbox: Some("f".into()),
+                ..VaultSettings::default()
+            };
+            store.put_folders(1, std::slice::from_ref(&folder)).unwrap();
+            store.put_notes(2, &[note("n", "Mendoza meeting")]).unwrap();
+            store.put_settings(3, &settings).unwrap();
+            let written = store.state();
+
+            let again = open(d.path(), &key, A, 4).state();
+            assert_eq!(again, written);
+            assert_eq!(again.notes, vec![note("n", "Mendoza meeting")]);
+            assert_eq!(again.folders, vec![folder]);
+            assert_eq!(again.settings, settings);
+        }
+    }
+
+    #[test]
+    fn an_unprotected_vault_writes_readable_json_and_a_protected_one_no_plaintext() {
+        let [plain, sealed] = both();
+
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &plain, A, 0).put_notes(1, &[note("n", "Mendoza meeting")]).unwrap();
+        let raw = log_bytes(d.path(), A);
+        assert!(raw.starts_with(format!("WNLOG2 {VAULT} {A}\n").as_bytes()));
+        assert!(contains(&raw, br#""title":"Mendoza meeting""#));
+        assert!(contains(&raw, br#""kind":"note""#));
+
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &sealed, A, 0).put_notes(1, &[note("n", "Mendoza meeting")]).unwrap();
+        let raw = log_bytes(d.path(), A);
+        assert!(raw.starts_with(format!("WNLOG2 {VAULT} {A}\n").as_bytes()));
+        assert!(!contains(&raw, b"Mendoza"));
+        assert!(!contains(&raw, b"body of"));
+        assert!(!contains(&raw, b"title"));
+        assert!(!contains(&raw, b"Computer"));
+    }
+
+    #[test]
+    fn a_save_appends_and_an_unchanged_record_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        store.put_notes(1, &[note("n", "one")]).unwrap();
+        let first = log_bytes(d.path(), A);
+
+        store.put_notes(2, &[note("n", "one")]).unwrap();
+        assert_eq!(log_bytes(d.path(), A), first);
+
+        store.put_notes(3, &[note("n", "two")]).unwrap();
+        let second = log_bytes(d.path(), A);
+        assert!(second.starts_with(&first));
+        assert!(second.len() > first.len());
+    }
+
+    #[test]
+    fn opening_a_vault_writes_nothing_to_it() {
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &None, A, 0).put_notes(1, &[note("n", "one")]).unwrap();
+        let other = open(d.path(), &None, B, 2);
+        assert_eq!(titles(&other.state()), vec!["one"]);
+        other.close(3).unwrap();
+        assert!(!d.path().join(LOG_DIR).join(format!("{B}.wnl")).exists());
+    }
+
+    #[test]
+    fn a_torn_tail_is_dropped_from_this_computers_log_and_the_rest_reads() {
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut store = open(d.path(), &key, A, 0);
+            store.put_notes(1, &[note("n1", "kept")]).unwrap();
+            let whole = log_bytes(d.path(), A);
+            store.put_notes(2, &[note("n2", "torn")]).unwrap();
+            let torn = log_bytes(d.path(), A);
+            let path = d.path().join(LOG_DIR).join(format!("{A}.wnl"));
+            fs::write(&path, &torn[..torn.len() - 7]).unwrap();
+
+            let mut store = open(d.path(), &key, A, 3);
+            assert_eq!(titles(&store.state()), vec!["kept"]);
+            assert_eq!(log_bytes(d.path(), A), whole);
+
+            // The next save follows the last whole frame.
+            store.put_notes(4, &[note("n3", "after")]).unwrap();
+            assert_eq!(titles(&open(d.path(), &key, A, 5).state()), vec!["after", "kept"]);
+        }
+    }
+
+    #[test]
+    fn a_torn_tail_in_another_computers_log_is_ignored_and_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let mut b = open(d.path(), &None, B, 0);
+        b.put_notes(1, &[note("n1", "kept")]).unwrap();
+        b.put_notes(2, &[note("n2", "still arriving")]).unwrap();
+        let path = d.path().join(LOG_DIR).join(format!("{B}.wnl"));
+        let arriving = &log_bytes(d.path(), B)[..log_bytes(d.path(), B).len() - 7];
+        fs::write(&path, arriving).unwrap();
+
+        let a = open(d.path(), &None, A, 3);
+        assert_eq!(titles(&a.state()), vec!["kept"]);
+        assert_eq!(fs::read(&path).unwrap(), arriving);
+    }
+
+    #[test]
+    fn damage_in_the_middle_of_this_computers_log_is_set_aside_not_thrown_away() {
+        let key = Some(random_key());
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &key, A, 0);
+        store.put_notes(1, &[note("n1", "one")]).unwrap();
+        let good = log_bytes(d.path(), A).len();
+        store.put_notes(2, &[note("n2", "two")]).unwrap();
+        store.put_notes(3, &[note("n3", "three")]).unwrap();
+        let path = d.path().join(LOG_DIR).join(format!("{A}.wnl"));
+        let mut bytes = log_bytes(d.path(), A);
+        bytes[good + 10] ^= 0xFF;
+        fs::write(&path, &bytes).unwrap();
+
+        let store = open(d.path(), &key, A, 77);
+        assert_eq!(titles(&store.state()), vec!["one"]);
+        let aside = fs::read(d.path().join(LOG_DIR).join(format!("{A}.damaged-77"))).unwrap();
+        assert_eq!(aside, bytes[good..]);
+    }
+
+    #[test]
+    fn a_log_that_does_not_read_at_all_stops_the_open_and_is_not_touched() {
+        // The vault's description and its logs disagree: a synced folder
+        // where one arrived before the other.
+        let d = tempfile::tempdir().unwrap();
+        let sealed = Some(random_key());
+        open(d.path(), &sealed, A, 0).put_notes(1, &[note("n", "one")]).unwrap();
+        let before = log_bytes(d.path(), A);
+        for key in [None, Some(random_key())] {
+            let err = Store::open(d.path(), VAULT, key, device(A), 2).err().unwrap();
+            assert_eq!(err.code, Code::Damaged);
+            assert_eq!(log_bytes(d.path(), A), before);
+            assert_eq!(files_in(&d.path().join(LOG_DIR)).unwrap().len(), 1);
+        }
+        // Another computer just does not see those revisions yet.
+        assert!(open(d.path(), &None, B, 3).state().notes.is_empty());
+        assert_eq!(titles(&open(d.path(), &sealed, A, 4).state()), vec!["one"]);
+    }
+
+    #[test]
+    fn a_save_is_refused_when_the_log_is_no_longer_the_file_that_was_read() {
+        let d = tempfile::tempdir().unwrap();
+        let mut first = open(d.path(), &None, A, 0);
+        first.put_notes(1, &[note("n1", "one")]).unwrap();
+        first.put_notes(2, &[note("n1", "one, revised")]).unwrap();
+        // A second window of the app on the same computer writes the same log.
+        let mut second = open(d.path(), &None, A, 2);
+        second.put_notes(3, &[note("n2", "two")]).unwrap();
+        let on_disk = log_bytes(d.path(), A);
+
+        let err = first.put_notes(4, &[note("n3", "three")]).unwrap_err();
+        assert_eq!(err.code, Code::Io);
+        assert!(err.message.contains("open it again"));
+        // Nor does closing compact a log it no longer knows whole.
+        first.close(5).unwrap();
+        assert_eq!(log_bytes(d.path(), A), on_disk);
+        assert_eq!(titles(&open(d.path(), &None, A, 6).state()), vec!["one, revised", "two"]);
+    }
+
+    #[test]
+    fn a_log_set_aside_is_no_longer_read_and_is_still_there() {
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &None, A, 0).put_notes(1, &[note("n", "one")]).unwrap();
+        let bytes = log_bytes(d.path(), A);
+        set_log_aside(d.path(), A, 9).unwrap();
+        set_log_aside(d.path(), A, 10).unwrap();
+        assert!(open(d.path(), &None, A, 11).state().notes.is_empty());
+        assert_eq!(fs::read(d.path().join(LOG_DIR).join(format!("{A}.damaged-9"))).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_log_under_another_computers_name_is_not_read() {
+        let key = Some(random_key());
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &key, A, 0).put_notes(1, &[note("n", "one")]).unwrap();
+        let logs = d.path().join(LOG_DIR);
+        fs::copy(logs.join(format!("{A}.wnl")), logs.join(format!("{B}.wnl"))).unwrap();
+        // Read as another computer's it is ignored; as this one's it stops the open.
+        let state = open(d.path(), &key, A, 2).state();
+        assert_eq!(titles(&state), vec!["one"]);
+        fs::remove_file(logs.join(format!("{A}.wnl"))).unwrap();
+        assert!(open(d.path(), &key, A, 3).state().notes.is_empty());
+        let err = Store::open(d.path(), VAULT, key.clone(), device(B), 3).err().unwrap();
+        assert_eq!(err.code, Code::Damaged);
+    }
+
+    #[test]
+    fn two_computers_read_the_same_vault() {
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut a = open(d.path(), &key, A, 0);
+            a.put_notes(1, &[note("n1", "from a")]).unwrap();
+            let mut b = open(d.path(), &key, B, 2);
+            b.put_notes(3, &[note("n2", "from b"), note("n1", "from a, edited on b")]).unwrap();
+
+            let on_a = open(d.path(), &key, A, 4).state();
+            let on_b = open(d.path(), &key, B, 4).state();
+            assert_eq!(on_a, on_b);
+            assert_eq!(titles(&on_a), vec!["from a, edited on b", "from b"]);
+        }
+    }
+
+    #[test]
+    fn concurrent_edits_of_a_note_give_both_computers_the_same_conflict_copy() {
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &None, A, 0).put_notes(1, &[note("n", "draft")]).unwrap();
+
+        // Both have the vault open, and neither sees what the other writes.
+        let mut a = open(d.path(), &None, A, 2);
+        let mut b = open(d.path(), &None, B, 2);
+        a.put_notes(3, &[note("n", "edited on a")]).unwrap();
+        b.put_notes(3, &[note("n", "edited on b")]).unwrap();
+
+        let on_a = open(d.path(), &None, A, 4).state();
+        let on_b = open(d.path(), &None, B, 4).state();
+        assert_eq!(on_a, on_b);
+        assert_eq!(on_a.notes.len(), 2);
+        let copy = on_a.notes.iter().find(|n| n.title.ends_with(" (conflict)")).unwrap();
+        let kept = on_a.notes.iter().find(|n| n.id == "n").unwrap();
+        assert_ne!(copy.id, "n");
+        let mut both = vec![copy.title.trim_end_matches(" (conflict)"), kept.title.as_str()];
+        both.sort();
+        assert_eq!(both, vec!["edited on a", "edited on b"]);
+
+        // Editing the copy makes it a note of its own, still the only copy.
+        let mut a = open(d.path(), &None, A, 5);
+        let mut reworked = copy.clone();
+        reworked.title = "the copy, reworked".into();
+        a.put_notes(6, &[reworked]).unwrap();
+        let after = open(d.path(), &None, B, 7).state();
+        assert_eq!(after.notes.len(), 2);
+        assert!(titles(&after).contains(&"the copy, reworked".to_string()));
+    }
+
+    #[test]
+    fn purging_a_note_keeps_its_conflict_copy() {
+        let d = tempfile::tempdir().unwrap();
+        open(d.path(), &None, A, 0).put_notes(1, &[note("n", "draft")]).unwrap();
+        let mut a = open(d.path(), &None, A, 2);
+        let mut b = open(d.path(), &None, B, 2);
+        a.put_notes(3, &[note("n", "edited on a")]).unwrap();
+        b.put_notes(3, &[note("n", "edited on b")]).unwrap();
+
+        let mut a = open(d.path(), &None, A, 4);
+        let copy = a.state().notes.into_iter().find(|n| n.id != "n").unwrap();
+        a.purge_notes(5, &["n".to_string()]).unwrap();
+        assert_eq!(a.state().notes, vec![copy.clone()]);
+        a.close(6).unwrap();
+        assert_eq!(open(d.path(), &None, B, 7).state().notes, vec![copy]);
+    }
+
+    #[test]
+    fn history_lists_a_notes_older_revisions_and_reads_one() {
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut a = open(d.path(), &key, A, 0);
+            a.put_notes(100, &[note("n", "first")]).unwrap();
+            a.put_notes(200, &[note("n", "second")]).unwrap();
+            let mut b = open(d.path(), &key, B, 250);
+            b.put_notes(300, &[note("n", "third")]).unwrap();
+
+            let store = open(d.path(), &key, A, 400);
+            let versions = store.versions("n");
+            let listed: Vec<(&str, i64, &str, u64)> = versions
+                .iter()
+                .map(|v| (v.title.as_str(), v.at, v.device.as_str(), v.size))
+                .collect();
+            let computer_a = format!("Computer {A}");
+            assert_eq!(
+                listed,
+                vec![
+                    ("second", 200, computer_a.as_str(), "body of second".len() as u64),
+                    ("first", 100, computer_a.as_str(), "body of first".len() as u64),
+                ]
+            );
+            assert_eq!(store.version("n", &versions[1].rev).unwrap(), note("n", "first"));
+            assert_eq!(store.version("n", "999-nobody").unwrap_err().code, Code::Missing);
+            assert!(store.versions("no such note").is_empty());
+        }
+    }
+
+    #[test]
+    fn a_purge_is_final_and_takes_the_history_with_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        store.put_notes(1, &[note("n", "secret plan"), note("m", "kept")]).unwrap();
+        store.put_notes(2, &[note("n", "secret plan, revised")]).unwrap();
+        store.purge_notes(3, &["n".to_string()]).unwrap();
+        assert!(store.versions("n").is_empty());
+        assert_eq!(store.version("n", &format!("2-{A}")).unwrap_err().code, Code::Missing);
+
+        // A write that was still on its way does not bring it back.
+        store.put_notes(4, &[note("n", "secret plan, again")]).unwrap();
+        assert_eq!(titles(&store.state()), vec!["kept"]);
+
+        store.close(5).unwrap();
+        assert!(!contains(&log_bytes(d.path(), A), b"secret plan"));
+        assert_eq!(titles(&open(d.path(), &None, B, 6).state()), vec!["kept"]);
+    }
+
+    #[test]
+    fn removing_a_folder_removes_it_for_every_computer() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = |id: &str| Folder {
+            id: id.into(),
+            name: id.to_uppercase(),
+            ..Folder::default()
+        };
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_folders(1, &[folder("f"), folder("g")]).unwrap();
+        a.remove_folders(2, &["f".to_string()]).unwrap();
+        assert_eq!(open(d.path(), &None, B, 3).state().folders, vec![folder("g")]);
+    }
+
+    #[test]
+    fn a_trashed_note_is_purged_after_thirty_days_and_not_before() {
+        let d = tempfile::tempdir().unwrap();
+        let trashed_at = 1_000;
+        let mut store = open(d.path(), &None, A, 0);
+        let trashed = Note {
+            deleted: Some(trashed_at),
+            ..note("n", "in the trash")
+        };
+        store.put_notes(trashed_at, &[trashed, note("m", "alive")]).unwrap();
+
+        let before = open(d.path(), &None, A, trashed_at + TRASH_MS - 1);
+        assert_eq!(titles(&before.state()), vec!["alive", "in the trash"]);
+
+        let after = open(d.path(), &None, A, trashed_at + TRASH_MS);
+        assert_eq!(titles(&after.state()), vec!["alive"]);
+        after.close(trashed_at + TRASH_MS).unwrap();
+        assert!(!contains(&log_bytes(d.path(), A), b"in the trash"));
+        // The purge is in the log: no clock has to agree for it to hold.
+        assert_eq!(titles(&open(d.path(), &None, B, 0).state()), vec!["alive"]);
+    }
+
+    #[test]
+    fn compacting_keeps_every_head_and_the_history_it_must() {
+        const MIN: i64 = 60 * 1000;
+        let start = 100 * DAY_MS;
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut store = open(d.path(), &key, A, 0);
+            // History older than thirty days.
+            store.put_notes(start - 31 * DAY_MS, &[note("n", "v0 ancient")]).unwrap();
+            // Kept: more than ten minutes before the next kept one.
+            store.put_notes(start, &[note("n", "v1 kept")]).unwrap();
+            // Dropped: closer than ten minutes to a kept one.
+            store.put_notes(start + 11 * MIN, &[note("n", "v2 close")]).unwrap();
+            store.put_notes(start + 12 * MIN, &[note("n", "v3 close")]).unwrap();
+            store.put_notes(start + 13 * MIN, &[note("n", "v4 kept")]).unwrap();
+            store.put_notes(start + 25 * MIN, &[note("n", "v5 head")]).unwrap();
+            let folder = |name: &str| Folder {
+                id: "f".into(),
+                name: name.into(),
+                ..Folder::default()
+            };
+            store.put_folders(start, &[folder("Old name")]).unwrap();
+            store.put_folders(start + MIN, &[folder("New name")]).unwrap();
+            store.put_notes(start + MIN, &[note("m", "another note")]).unwrap();
+            let before = store.state();
+            let size = log_bytes(d.path(), A).len();
+            store.close(start + 30 * MIN).unwrap();
+
+            assert!(log_bytes(d.path(), A).len() < size);
+            let store = open(d.path(), &key, A, start + 31 * MIN);
+            assert_eq!(store.state(), before);
+            let history: Vec<String> = store.versions("n").into_iter().map(|v| v.title).collect();
+            assert_eq!(history, vec!["v4 kept", "v1 kept"]);
+
+            // Nothing left to drop: closing again leaves the file as it is.
+            let compacted = log_bytes(d.path(), A);
+            store.close(start + 32 * MIN).unwrap();
+            assert_eq!(log_bytes(d.path(), A), compacted);
+            if key.is_none() {
+                assert!(!contains(&compacted, b"Old name"));
+                assert!(!contains(&compacted, b"v0 ancient"));
+            }
+        }
+    }
+
+    #[test]
+    fn compacting_keeps_what_another_computer_built_on_and_both_sides_of_a_conflict() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n", "draft")]).unwrap();
+        a.put_notes(2, &[note("n", "what b saw")]).unwrap();
+        // b edits from what it saw while a goes on: a conflict.
+        let mut b = open(d.path(), &None, B, 3);
+        a.put_notes(4, &[note("n", "a went on")]).unwrap();
+        a.put_notes(5, &[note("n", "a went on again")]).unwrap();
+        b.put_notes(6, &[note("n", "b went its way")]).unwrap();
+        b.close(7).unwrap();
+
+        let before = open(d.path(), &None, A, 8);
+        let state = before.state();
+        assert_eq!(state.notes.len(), 2);
+        before.close(9).unwrap();
+        let raw = log_bytes(d.path(), A);
+        assert!(contains(&raw, b"what b saw"));
+        assert!(!contains(&raw, b"draft"));
+        assert!(!contains(&raw, br#""a went on""#));
+        assert_eq!(open(d.path(), &None, A, 10).state(), state);
+        assert_eq!(open(d.path(), &None, B, 10).state(), state);
+    }
+
+    #[test]
+    fn a_clock_is_never_used_twice_even_when_its_revision_was_compacted_away() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n", "from a")]).unwrap();
+        // b purges the note having seen only its first revision, so its clocks
+        // stay far below the ones a goes on to use.
+        let mut b = open(d.path(), &None, B, 2);
+        for n in 0..8 {
+            a.put_notes(3 + n, &[note("n", &format!("from a, revision {n}"))]).unwrap();
+        }
+        let used = a.clock;
+        b.purge_notes(20, &["n".to_string()]).unwrap();
+        assert!(b.clock < used);
+
+        // a learns of the purge and compacts: every revision it wrote goes.
+        open(d.path(), &None, A, 21).close(21).unwrap();
+        assert!(!contains(&log_bytes(d.path(), A), b"from a"));
+
+        let mut a = open(d.path(), &None, A, 22);
+        a.put_notes(23, &[note("m", "next")]).unwrap();
+        let next = a.revs.last().unwrap().frame.clock;
+        assert!(next > used, "{next} must be above {used}");
+    }
+
+    #[test]
+    fn an_attachment_round_trips_and_its_file_holds_no_plaintext() {
+        let bytes = b"\x89PNG not really, but the bytes of a picture of Mendoza".to_vec();
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut store = open(d.path(), &key, A, 0);
+            let added = store.add_attachment(5, "photo.png", "image/png", &bytes).unwrap();
+            assert_eq!((added.size, added.created), (bytes.len() as u64, 5));
+            assert_eq!(store.state().attachments, vec![added.clone()]);
+
+            let store = open(d.path(), &key, B, 6);
+            assert_eq!(store.attachment(&added.id).unwrap(), (added.clone(), bytes.clone()));
+
+            let raw = fs::read(d.path().join(BLOB_DIR).join(&added.id)).unwrap();
+            assert_eq!(contains(&raw, b"Mendoza"), key.is_none());
+            if let Some(key) = &key {
+                // Its id is bound to it: it does not open as another attachment.
+                assert!(crypto::open(key, added.id.as_bytes(), &raw).is_ok());
+                assert!(crypto::open(key, new_id().as_bytes(), &raw).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn an_attachment_over_fifty_megabytes_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        let err = store
+            .add_attachment(1, "film.mov", "video/quicktime", &vec![0u8; MAX_BLOB + 1])
+            .unwrap_err();
+        assert_eq!(err.code, Code::Invalid);
+        assert!(err.message.contains("50 MB"));
+        assert!(!d.path().join(BLOB_DIR).exists());
+    }
+
+    #[test]
+    fn an_attachment_id_never_leads_outside_the_blobs_folder() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("vault.json"), b"not an attachment").unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        // A record another computer's log could carry.
+        store
+            .write(1, vec![(BLOB, "../vault.json".to_string(), json!({ "name": "x", "mime": "text/plain" }))])
+            .unwrap();
+        assert_eq!(store.attachment("../vault.json").unwrap_err().code, Code::Missing);
+        assert_eq!(store.attachment(&new_id()).unwrap_err().code, Code::Missing);
+    }
+
+    #[test]
+    fn recoding_seals_and_unseals_every_log_and_blob() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n1", "written on a")]).unwrap();
+        open(d.path(), &None, B, 2).put_notes(3, &[note("n2", "written on b")]).unwrap();
+        let mut a = open(d.path(), &None, A, 4);
+        let blob = a.add_attachment(5, "a.txt", "text/plain", b"attached words").unwrap();
+        let state = a.state();
+        let blob_file = d.path().join(BLOB_DIR).join(&blob.id);
+
+        let key = Some(random_key());
+        a.recode(key.clone(), || Ok(())).unwrap();
+        for who in [A, B] {
+            let raw = log_bytes(d.path(), who);
+            assert!(!contains(&raw, b"written on"));
+        }
+        assert!(!contains(&fs::read(&blob_file).unwrap(), b"attached words"));
+        // The open store goes on writing under the new key.
+        a.put_notes(6, &[note("n3", "after the change")]).unwrap();
+        let sealed = open(d.path(), &key, B, 7);
+        assert_eq!(sealed.state().notes.len(), 3);
+        assert_eq!(sealed.attachment(&blob.id).unwrap().1, b"attached words");
+
+        let mut b = sealed;
+        b.recode(None, || Ok(())).unwrap();
+        assert!(contains(&log_bytes(d.path(), A), b"written on a"));
+        assert_eq!(fs::read(&blob_file).unwrap(), b"attached words");
+        let plain = open(d.path(), &None, A, 8).state();
+        assert_eq!(plain.folders, state.folders);
+        assert_eq!(plain.notes.len(), 3);
+        // No rewritten file is left waiting.
+        for folder in [LOG_DIR, BLOB_DIR] {
+            for path in files_in(&d.path().join(folder)).unwrap() {
+                assert!(!path.to_string_lossy().ends_with("-next"), "{path:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn recoding_keeps_what_another_computer_wrote_since_the_vault_was_opened() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n1", "written on a")]).unwrap();
+        let mut b = open(d.path(), &None, B, 2);
+        b.put_notes(3, &[note("n2", "written on b")]).unwrap();
+        // a opened before b wrote this, and never read it.
+        let mut a = open(d.path(), &None, A, 4);
+        b.put_notes(5, &[note("n3", "written on b later")]).unwrap();
+
+        let key = Some(random_key());
+        a.recode(key.clone(), || Ok(())).unwrap();
+        assert!(!contains(&log_bytes(d.path(), B), b"written on b"));
+        assert_eq!(
+            titles(&open(d.path(), &key, A, 6).state()),
+            vec!["written on a", "written on b", "written on b later"]
+        );
+    }
+
+    #[test]
+    fn a_change_of_protection_that_did_not_commit_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n", "still readable")]).unwrap();
+        let before = log_bytes(d.path(), A);
+
+        let failed = a.recode(Some(random_key()), || Err(CoreError::invalid("no")));
+        assert!(failed.is_err());
+        assert_eq!(log_bytes(d.path(), A), before);
+        assert!(!a.is_protected());
+
+        // The next open clears what the attempt left behind.
+        let again = open(d.path(), &None, A, 2);
+        assert_eq!(titles(&again.state()), vec!["still readable"]);
+        assert_eq!(files_in(&d.path().join(LOG_DIR)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_change_of_protection_that_committed_is_finished_at_the_next_open() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n", "to be sealed")]).unwrap();
+        // The app dies right after `vault.json` is written: the new files are
+        // still beside the old ones.
+        let key = Some(random_key());
+        let logs = d.path().join(LOG_DIR);
+        let mut waiting = vec![];
+        let _ = a.recode(key.clone(), || {
+            waiting = files_in(&logs).unwrap();
+            Err(CoreError::invalid("the app stops here"))
+        });
+        assert_eq!(waiting.len(), 2);
+
+        let sealed = open(d.path(), &key, A, 2);
+        assert_eq!(titles(&sealed.state()), vec!["to be sealed"]);
+        assert!(!contains(&log_bytes(d.path(), A), b"to be sealed"));
+        assert_eq!(files_in(&logs).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_record_without_a_usable_id_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        assert_eq!(store.put_notes(1, &[note("", "no id")]).unwrap_err().code, Code::Invalid);
+        assert_eq!(store.put_notes(1, &[note("a\nb", "odd id")]).unwrap_err().code, Code::Invalid);
+        assert!(!d.path().join(LOG_DIR).exists());
+    }
+}

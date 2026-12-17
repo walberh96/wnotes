@@ -8,7 +8,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
 };
-use rand::RngCore;
+use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -78,15 +78,7 @@ pub fn encrypt(
     nonce: &[u8; NONCE_LEN],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
-    cipher(key)
-        .encrypt(
-            XNonce::from_slice(nonce),
-            Payload {
-                msg: plaintext,
-                aad: b"",
-            },
-        )
-        .map_err(|_| CryptoError::Decrypt)
+    encrypt_bound(key, nonce, b"", plaintext)
 }
 
 pub fn decrypt(
@@ -94,16 +86,54 @@ pub fn decrypt(
     nonce: &[u8; NONCE_LEN],
     ciphertext: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    decrypt_bound(key, nonce, b"", ciphertext)
+}
+
+fn encrypt_bound(
+    key: &Key,
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     cipher(key)
-        .decrypt(
-            XNonce::from_slice(nonce),
-            Payload {
-                msg: ciphertext,
-                aad: b"",
-            },
-        )
+        .encrypt(XNonce::from_slice(nonce), Payload { msg: plaintext, aad })
+        .map_err(|_| CryptoError::Decrypt)
+}
+
+fn decrypt_bound(
+    key: &Key,
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    cipher(key)
+        .decrypt(XNonce::from_slice(nonce), Payload { msg: ciphertext, aad })
         .map(Zeroizing::new)
         .map_err(|_| CryptoError::Decrypt)
+}
+
+/// A key straight from the OS random source: never derived from a password.
+pub fn random_key() -> Key {
+    let mut key: Key = Zeroizing::new([0u8; 32]);
+    OsRng.fill_bytes(key.as_mut());
+    key
+}
+
+/// `nonce | ciphertext and tag` under a fresh nonce. `aad` is authenticated
+/// with it, so the result only opens where it was sealed for.
+pub fn seal(key: &Key, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let nonce = random_nonce();
+    let mut out = nonce.to_vec();
+    out.extend(encrypt_bound(key, &nonce, aad, plaintext)?);
+    Ok(out)
+}
+
+pub fn open(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    if sealed.len() < NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::Decrypt);
+    }
+    let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
+    decrypt_bound(key, nonce.try_into().expect("split at the nonce's length"), aad, ciphertext)
 }
 
 #[cfg(test)]
@@ -211,5 +241,20 @@ mod tests {
         assert_eq!(DEFAULT_KDF.m_cost, 65536);
         assert_eq!(DEFAULT_KDF.t_cost, 3);
         assert_eq!(DEFAULT_KDF.p_cost, 4);
+    }
+
+    #[test]
+    fn a_sealed_message_opens_only_with_its_associated_data() {
+        let key = random_key();
+        let sealed = seal(&key, b"vault a|device 1|7", b"secret").unwrap();
+        assert_eq!(&open(&key, b"vault a|device 1|7", &sealed).unwrap()[..], b"secret");
+        assert!(open(&key, b"vault a|device 1|8", &sealed).is_err());
+        assert!(open(&random_key(), b"vault a|device 1|7", &sealed).is_err());
+        assert!(open(&key, b"", &sealed[..NONCE_LEN]).is_err());
+    }
+
+    #[test]
+    fn random_keys_do_not_repeat() {
+        assert_ne!(random_key()[..], random_key()[..]);
     }
 }

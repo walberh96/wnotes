@@ -1,11 +1,13 @@
-//! Live session state: which vault is open, its key in RAM, and the access
-//! defenses.
+//! Live session state: which vault is open, with its key in RAM, and the
+//! defence against guessing.
 //!
-//! The key never leaves this module for the WebView.
+//! The key never leaves the core for the WebView.
 
 use std::time::{Duration, Instant};
 
-use crate::crypto::{Key, KdfParams, SALT_LEN};
+use crate::error::{Code, CoreError, Result};
+use crate::model::now_ms;
+use crate::store::Store;
 
 /// Delay after `n` failed attempts: 1, 2, 4, 8, 16, capped at 30 s.
 pub fn backoff_seconds(failed_attempts: u32) -> u64 {
@@ -16,23 +18,11 @@ pub fn backoff_seconds(failed_attempts: u32) -> u64 {
     (1u64 << shift).min(30)
 }
 
-/// Present only for a password-protected vault.
-pub struct Protection {
-    pub key: Key,
-    pub salt: [u8; SALT_LEN],
-    pub kdf: KdfParams,
-}
-
-pub struct OpenVault {
-    pub id: String,
-    pub protection: Option<Protection>,
-}
-
-/// One vault open at a time. The backoff is global so switching vaults does
-/// not reset it.
+/// One vault open at a time. The backoff is global, so switching vaults, or
+/// from the password to the recovery key, does not reset it.
 #[derive(Default)]
 pub struct Session {
-    open: Option<OpenVault>,
+    open: Option<Store>,
     pub failed_attempts: u32,
     pub locked_until: Option<Instant>,
 }
@@ -42,26 +32,35 @@ impl Session {
         self.open.is_some()
     }
 
-    pub fn current(&self) -> Option<&OpenVault> {
+    pub fn current(&self) -> Option<&Store> {
         self.open.as_ref()
+    }
+
+    /// The open vault, to read or write its records.
+    pub fn store(&mut self) -> Result<&mut Store> {
+        self.open.as_mut().ok_or_else(CoreError::not_open)
     }
 
     /// Opening does NOT reset the backoff: that would let it be sidestepped
     /// by switching to (or creating) an unprotected vault. Only a verified
-    /// password does, via `record_success`.
-    pub fn open(&mut self, v: OpenVault) {
-        self.open = Some(v);
+    /// password does, via `guarded`.
+    pub fn open(&mut self, store: Store) {
+        self.close();
+        self.open = Some(store);
     }
 
-    /// Drops the vault. `Zeroizing` wipes the key from RAM on drop.
+    /// Closes the vault: its log is compacted, and `Zeroizing` wipes the key
+    /// from RAM as the store drops. A compaction that fails changes nothing
+    /// on disk, so it does not keep the vault from closing.
     pub fn close(&mut self) {
-        self.open = None;
+        if let Some(store) = self.open.take() {
+            let _ = store.close(now_ms());
+        }
     }
 
-    /// A verified password: resets the backoff.
-    pub fn record_success(&mut self) {
-        self.failed_attempts = 0;
-        self.locked_until = None;
+    /// Drops the vault without touching its files: they are being deleted.
+    pub fn discard(&mut self) {
+        self.open = None;
     }
 
     pub fn remaining_lockout(&self) -> Option<Duration> {
@@ -69,11 +68,25 @@ impl Session {
             .and_then(|t| t.checked_duration_since(Instant::now()))
     }
 
-    pub fn check_lockout(&self) -> Result<(), String> {
+    pub fn check_lockout(&self) -> Result<()> {
         match self.remaining_lockout() {
-            Some(left) => Err(format!("Too many attempts. Wait {} s.", left.as_secs() + 1)),
+            Some(left) => {
+                let wait = left.as_secs() + 1;
+                Err(CoreError {
+                    wait: Some(wait),
+                    ..CoreError::new(
+                        Code::TooManyAttempts,
+                        format!("Too many attempts. Wait {wait} s and try again."),
+                    )
+                })
+            }
             None => Ok(()),
         }
+    }
+
+    pub fn record_success(&mut self) {
+        self.failed_attempts = 0;
+        self.locked_until = None;
     }
 
     pub fn record_failure(&mut self) {
@@ -81,18 +94,30 @@ impl Session {
         self.locked_until =
             Some(Instant::now() + Duration::from_secs(backoff_seconds(self.failed_attempts)));
     }
+
+    /// Runs a check of a password or a recovery key behind the backoff:
+    /// refused during a lockout (before any key is derived), a wrong one
+    /// counts as a failure, and a right one resets the count.
+    pub fn guarded<T>(&mut self, check: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.check_lockout()?;
+        let result = check();
+        match &result {
+            Ok(_) => self.record_success(),
+            Err(e) if e.code == Code::WrongPassword => self.record_failure(),
+            Err(_) => {}
+        }
+        result
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::{derive_key, KdfParams};
+    use crate::store::tests::device;
 
-    const TEST_KDF: KdfParams = KdfParams {
-        m_cost: 1024,
-        t_cost: 1,
-        p_cost: 1,
-    };
+    fn store(dir: &std::path::Path) -> Store {
+        Store::open(dir, "v", None, device("d"), 0).unwrap()
+    }
 
     #[test]
     fn backoff_grows_and_caps_at_thirty_seconds() {
@@ -106,57 +131,48 @@ mod tests {
         assert_eq!(backoff_seconds(99), 30);
     }
 
-    fn protected(id: &str) -> OpenVault {
-        let salt = [0u8; SALT_LEN];
-        OpenVault {
-            id: id.into(),
-            protection: Some(Protection {
-                key: derive_key("pw", &salt, &TEST_KDF).unwrap(),
-                salt,
-                kdf: TEST_KDF,
-            }),
-        }
-    }
-
     #[test]
     fn a_new_session_has_nothing_open() {
-        let s = Session::default();
+        let mut s = Session::default();
         assert!(!s.is_open());
         assert!(s.current().is_none());
+        assert_eq!(s.store().err().unwrap().code, Code::NotOpen);
     }
 
     #[test]
-    fn closing_drops_the_vault_and_its_key() {
+    fn closing_drops_the_vault() {
+        let d = tempfile::tempdir().unwrap();
         let mut s = Session::default();
-        s.open(protected("a"));
-        assert_eq!(s.current().unwrap().id, "a");
+        s.open(store(d.path()));
+        assert_eq!(s.current().unwrap().vault_id(), "v");
         s.close();
         assert!(!s.is_open());
     }
 
     #[test]
-    fn an_unprotected_vault_opens_without_a_key() {
+    fn failures_accumulate_block_and_only_a_right_answer_resets_them() {
+        let d = tempfile::tempdir().unwrap();
         let mut s = Session::default();
-        s.open(OpenVault { id: "p".into(), protection: None });
-        assert!(s.is_open());
-        assert!(s.current().unwrap().protection.is_none());
-    }
+        let wrong = || Err::<(), _>(CoreError::new(Code::WrongPassword, "Wrong password."));
+        assert_eq!(s.guarded(wrong).unwrap_err().code, Code::WrongPassword);
+        assert_eq!(s.failed_attempts, 1);
 
-    #[test]
-    fn failures_accumulate_block_and_a_success_resets_them() {
-        let mut s = Session::default();
-        s.record_failure();
-        s.record_failure();
-        assert_eq!(s.failed_attempts, 2);
-        assert!(s.check_lockout().unwrap_err().starts_with("Too many attempts"));
+        // During the lockout nothing is even tried.
+        let refused = s.guarded(|| -> Result<()> { panic!("must not run") }).unwrap_err();
+        assert_eq!(refused.code, Code::TooManyAttempts);
+        assert_eq!(refused.wait, Some(1));
 
-        // Opening alone (e.g. switching to an unprotected vault) does NOT
-        // reset the backoff: only a verified password does.
-        s.open(protected("a"));
-        assert_eq!(s.failed_attempts, 2);
+        // Opening alone (an unprotected vault) does NOT reset the backoff.
+        s.open(store(d.path()));
+        assert_eq!(s.failed_attempts, 1);
         assert!(s.check_lockout().is_err());
 
-        s.record_success();
+        // Nor does a failure that is not a wrong answer count as one.
+        s.locked_until = None;
+        assert!(s.guarded(|| Err::<(), _>(CoreError::damaged("x"))).is_err());
+        assert_eq!(s.failed_attempts, 1);
+
+        s.guarded(|| Ok(())).unwrap();
         assert_eq!(s.failed_attempts, 0);
         assert!(s.check_lockout().is_ok());
     }
