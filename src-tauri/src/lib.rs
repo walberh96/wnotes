@@ -1,10 +1,14 @@
+pub mod ai;
+pub mod backup;
 pub mod commands;
 pub mod crypto;
 pub mod device;
 pub mod disk;
 pub mod error;
+pub mod export;
 pub mod fold;
 pub mod format1;
+pub mod import;
 pub mod keys;
 pub mod library;
 pub mod log;
@@ -12,20 +16,60 @@ pub mod model;
 pub mod protocol;
 pub mod session;
 pub mod settings;
+pub mod share;
 pub mod store;
 pub mod vault_json;
+pub mod watch;
 
 use std::sync::Mutex;
 
 use tauri::Manager;
+use tauri_plugin_window_state::StateFlags;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // A debug build runs beside the installed app: it is not its second launch.
+    if !cfg!(debug_assertions) {
+        // First, so a second launch stops here and shows the first's window.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window(commands::MAIN) {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+    builder
+        .plugin(
+            // Size and place only: the title bar is each system's config's to decide.
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .with_denylist(&[commands::CAPTURE])
+                .with_filename(if cfg!(debug_assertions) {
+                    ".window-state-dev.json"
+                } else {
+                    ".window-state.json"
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Mutex::new(session::Session::default()))
+        .manage(commands::Watch::default())
+        .manage(commands::Ai::default())
         .register_uri_scheme_protocol(protocol::SCHEME, |context, request| {
             let session = context.app_handle().state::<Mutex<session::Session>>();
             protocol::answer(&session, &request)
+        })
+        .setup(|app| {
+            if let Ok(library) = commands::library(app.handle()) {
+                let shortcut = settings::get(&library.config).capture_shortcut;
+                commands::register_capture(app.handle(), &shortcut);
+            }
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_vaults,
@@ -50,15 +94,30 @@ pub fn run() {
             commands::add_attachment,
             commands::get_settings,
             commands::set_settings,
+            commands::backup_now,
+            commands::list_backups,
+            commands::restore_backup,
+            commands::pick_folder,
+            commands::pick_file,
+            commands::pick_save,
+            commands::read_import,
+            commands::write_export,
+            commands::write_shared,
+            commands::read_shared,
+            commands::ai_models,
+            commands::ai_chat,
+            commands::ai_stop,
+            commands::notify,
+            commands::open_external,
+            commands::set_content_protected,
+            commands::capture_submit,
+            commands::capture_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start WNotes")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // Quitting closes the vault too: its log is compacted, its key dropped.
-                if let Ok(mut session) = app.state::<Mutex<session::Session>>().lock() {
-                    session.close();
-                }
+                commands::quit(app);
             }
         });
 }

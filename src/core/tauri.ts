@@ -1,4 +1,11 @@
-import { convertFileSrc, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import {
+  Channel,
+  convertFileSrc,
+  invoke,
+  type InvokeArgs,
+  type InvokeOptions,
+} from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Backend } from "./backend";
 import { errorText, isCoreError, type CoreError } from "./types";
 
@@ -14,9 +21,10 @@ async function call<T>(command: string, args?: InvokeArgs, options?: InvokeOptio
   }
 }
 
-// The second task fills every method that answers with this, and the two listeners.
-function notBuilt<T>(): Promise<T> {
-  return Promise.reject({ code: "unavailable", message: "Not built yet." } satisfies CoreError);
+/** Listens to an event the core emits to this window. Returns how to stop. */
+function subscribe<T>(event: string, listener: (payload: T) => void): () => void {
+  const listening = listen<T>(event, (e) => listener(e.payload));
+  return () => void listening.then((stop) => stop());
 }
 
 function platform(): Backend["platform"] {
@@ -67,28 +75,33 @@ export const tauri: Backend = {
   getSettings: () => call("get_settings"),
   setSettings: (patch) => call("set_settings", { patch }),
 
-  backupNow: () => notBuilt(),
-  listBackups: () => notBuilt(),
-  restoreBackup: () => notBuilt(),
+  backupNow: () => call("backup_now"),
+  listBackups: () => call("list_backups"),
+  restoreBackup: (id) => call("restore_backup", { id }),
 
-  pickFolder: () => notBuilt(),
-  pickFile: () => notBuilt(),
-  pickSave: () => notBuilt(),
+  pickFolder: (title) => call("pick_folder", { title }),
+  pickFile: (title, extensions) => call("pick_file", { title, extensions }),
+  pickSave: (title, name) => call("pick_save", { title, name }),
 
-  readImport: () => notBuilt(),
-  writeExport: () => notBuilt(),
-  writeShared: () => notBuilt(),
-  readShared: () => notBuilt(),
+  readImport: (path, kind) => call("read_import", { path, kind }),
+  writeExport: (dir, files) => call("write_export", { dir, files }),
+  writeShared: (path, password, notes) => call("write_shared", { path, password, notes }),
+  readShared: (path, password) => call("read_shared", { path, password }),
 
-  aiModels: () => notBuilt(),
-  aiChat: () => notBuilt(),
-  aiStop: () => notBuilt(),
+  aiModels: () => call("ai_models"),
+  aiChat: (model, messages, onToken) => {
+    // Each piece of the answer arrives on the channel; the call resolves with all of it.
+    const tokens = new Channel<string>();
+    tokens.onmessage = onToken;
+    return call("ai_chat", { model, messages, onToken: tokens });
+  },
+  aiStop: () => call("ai_stop"),
 
-  notify: () => notBuilt(),
-  openExternal: () => notBuilt(),
-  setContentProtected: () => notBuilt(),
+  notify: (title, body) => call("notify", { title, body }),
+  openExternal: (url) => call("open_external", { url }),
+  setContentProtected: (on) => call("set_content_protected", { on }),
 
   // ── from the core ────────────────────────────────────────────────────────
-  onChanged: () => () => {},
-  onCapture: () => () => {},
+  onChanged: (listener) => subscribe("vault-changed", listener),
+  onCapture: (listener) => subscribe("capture", listener),
 };

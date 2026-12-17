@@ -143,6 +143,50 @@ pub struct VaultState {
     pub settings: VaultSettings,
 }
 
+/// Records another computer wrote to the open vault, already merged.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    pub notes: Vec<Note>,
+    pub folders: Vec<Folder>,
+    pub attachments: Vec<Attachment>,
+    pub settings: Option<VaultSettings>,
+    pub purged_notes: Vec<String>,
+    pub removed_folders: Vec<String>,
+}
+
+impl Changes {
+    /// What is new or different in `after`, and what is no longer in it.
+    pub fn between(before: &VaultState, after: &VaultState) -> Self {
+        Self {
+            notes: after.notes.iter().filter(|n| !before.notes.contains(n)).cloned().collect(),
+            folders: after.folders.iter().filter(|f| !before.folders.contains(f)).cloned().collect(),
+            attachments: after
+                .attachments
+                .iter()
+                .filter(|a| !before.attachments.contains(a))
+                .cloned()
+                .collect(),
+            settings: (before.settings != after.settings).then(|| after.settings.clone()),
+            purged_notes: gone(&before.notes, &after.notes, |n| &n.id),
+            removed_folders: gone(&before.folders, &after.folders, |f| &f.id),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn gone<T>(before: &[T], after: &[T], id: impl Fn(&T) -> &String) -> Vec<String> {
+    before
+        .iter()
+        .map(&id)
+        .filter(|old| !after.iter().any(|new| id(new) == *old))
+        .cloned()
+        .collect()
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
@@ -167,6 +211,23 @@ pub struct VersionMeta {
     pub device: String,
     pub title: String,
     pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupMeta {
+    /// Names the backup for `restoreBackup`: `<vault id>/<when, in ms>`.
+    pub id: String,
+    pub vault: String,
+    pub vault_name: String,
+    pub at: i64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
 }
 
 /// `describeVault`'s patch. `icon` tells "leave it" (absent) from "none" (`null`).

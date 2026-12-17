@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,7 +20,9 @@ use crate::fold::{
     Rev, BLOB, DEVICE, FOLDER, NOTE, PURGE, SETTINGS, SETTINGS_ID,
 };
 use crate::log::{self, Frame, Tail};
-use crate::model::{new_id, Attachment, Folder, Note, VaultSettings, VaultState, VersionMeta};
+use crate::model::{
+    new_id, Attachment, Changes, Folder, Note, VaultSettings, VaultState, VersionMeta,
+};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a note stays in the trash before the core purges it.
@@ -29,7 +32,14 @@ pub const HISTORY_MS: i64 = 30 * DAY_MS;
 /// Compacting keeps one revision of a note per this much time.
 pub const THIN_MS: i64 = 10 * 60 * 1000;
 pub const MAX_BLOB: usize = 50 * 1024 * 1024;
+/// How long an attachment no note refers to is kept.
+pub const UNUSED_BLOB_MS: i64 = 30 * DAY_MS;
+/// A session compacts its log once it has written this much over its own
+/// revisions, or as much as the log held before, whichever is more.
+pub const COMPACT_AFTER: u64 = 4 * 1024 * 1024;
 
+/// How a note's body names an attachment: `wn-blob:<blob id>`.
+pub const BLOB_LINK: &str = "wn-blob:";
 pub const LOG_DIR: &str = "log";
 pub const BLOB_DIR: &str = "blobs";
 /// A file rewritten for a change of protection waits under one of these
@@ -58,6 +68,22 @@ pub struct Store {
     /// many bytes. A file of another length is no longer the one it left.
     own_frames: u64,
     own_len: u64,
+    /// Bytes this session wrote over revisions of its own: roughly what the
+    /// log holds that nothing needs. Past `compact_after` the log is compacted.
+    stale: u64,
+    pub compact_after: u64,
+    /// Each other computer's log as last read: its size and time, to tell
+    /// when there is something new in it.
+    seen: HashMap<String, (u64, Option<SystemTime>)>,
+}
+
+/// The attachments a note's body refers to: the id after each `wn-blob:`.
+pub fn blob_ids(body: &str) -> impl Iterator<Item = &str> {
+    body.match_indices(BLOB_LINK).map(|(found, _)| {
+        let id = &body[found + BLOB_LINK.len()..];
+        let end = id.find(|c: char| !c.is_ascii_hexdigit() && c != '-').unwrap_or(id.len());
+        &id[..end]
+    })
 }
 
 fn files_in(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -131,6 +157,9 @@ impl Store {
             clock: 0,
             own_frames: 0,
             own_len: 0,
+            stale: 0,
+            compact_after: COMPACT_AFTER,
+            seen: HashMap::new(),
         };
         for path in files_in(&dir.join(LOG_DIR))? {
             let Some(writer) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -139,9 +168,21 @@ impl Store {
             if extension(&path) != Some(log::EXTENSION) {
                 continue;
             }
+            let stamp = file_stamp(&path);
             let bytes = fs::read(&path).map_err(CoreError::io("read the vault's log"))?;
             let own = writer == store.device.id;
-            let Some(read) = log::read(&bytes, store.key.as_ref(), vault, writer) else {
+            let read = log::read(&bytes, store.key.as_ref(), vault, writer);
+            // A vault without a password holds only plain JSON. A whole frame
+            // that is not means its description was swapped for one that says
+            // "no password": opening it would show an empty vault and write
+            // the next notes in clear text.
+            if store.key.is_none() && read.as_ref().is_some_and(|r| r.tail == Tail::Unreadable) {
+                return Err(disagreement());
+            }
+            if !own {
+                store.seen.insert(writer.to_string(), stamp);
+            }
+            let Some(read) = read else {
                 if own {
                     return Err(CoreError::damaged(
                         "This computer's log in the vault is not one the app wrote. Restore the vault from a backup.",
@@ -210,6 +251,16 @@ impl Store {
     /// A record that was purged stays gone, and one that did not change
     /// writes nothing.
     fn write(&mut self, now: i64, records: Vec<(&str, String, Value)>) -> Result<()> {
+        self.write_now(now, records)?;
+        if self.stale >= self.compact_after.max(self.own_len / 2) {
+            // The save is already on disk: a compaction that fails leaves the
+            // log as it was, and is tried again when the vault closes.
+            let _ = self.compact(now);
+        }
+        Ok(())
+    }
+
+    fn write_now(&mut self, now: i64, records: Vec<(&str, String, Value)>) -> Result<()> {
         let mut frames: Vec<Frame> = vec![];
         let mut pending: HashMap<RecordKey, usize> = HashMap::new();
         for (kind, id, data) in records {
@@ -285,9 +336,14 @@ impl Store {
         } else {
             vec![]
         };
+        let mut stale = 0;
         for (n, frame) in frames.iter().enumerate() {
             let index = self.own_frames + n as u64;
-            bytes.extend(log::encode(self.key.as_ref(), &self.vault, &me, index, frame)?);
+            let encoded = log::encode(self.key.as_ref(), &self.vault, &me, index, frame)?;
+            if frame.base.as_ref().is_some_and(|(_, device)| *device == me) {
+                stale += encoded.len() as u64;
+            }
+            bytes.extend(encoded);
         }
 
         let io = CoreError::io("save to the vault");
@@ -310,6 +366,7 @@ impl Store {
 
         self.own_len += bytes.len() as u64;
         self.own_frames += frames.len() as u64;
+        self.stale += stale;
         for frame in frames {
             self.clock = self.clock.max(frame.clock);
             self.revs.push(Rev {
@@ -533,14 +590,13 @@ impl Store {
         Ok(())
     }
 
-    /// Closing: rewrites this computer's log without what nothing needs any
-    /// more (the revisions of purged records, a note's revisions closer than
-    /// ten minutes to a kept one or older than thirty days, a superseded
-    /// revision of anything else). Atomic: the old log or the new one.
-    pub fn close(self, now: i64) -> Result<()> {
+    /// Which of this computer's revisions a compaction keeps: their
+    /// positions in `revs`, in log order, each with its verdict. Dropped: the
+    /// revisions of purged records, a note's revisions less than ten minutes
+    /// after a kept one or older than thirty days, and a superseded revision
+    /// of anything else.
+    fn plan(&self, now: i64) -> Vec<(usize, bool)> {
         let me = self.device.id.as_str();
-        let own: Vec<&Rev> = self.revs.iter().filter(|r| r.device == me).collect();
-
         // A revision something was made from is history; one nothing was made
         // from is a head, or a conflict's other side, and always stays. What
         // another computer's revision was made from stays too: its log cannot
@@ -556,51 +612,107 @@ impl Store {
             }
         }
 
-        let mut keep = vec![false; own.len()];
-        let mut newer_kept: HashMap<RecordKey, i64> = HashMap::new();
+        // Oldest first, each note's history measured from the last revision
+        // kept before it: what one compaction keeps the next keeps too,
+        // however often a session compacts.
+        let mut older_kept: HashMap<RecordKey, i64> = HashMap::new();
         let mut purges: HashSet<RecordKey> = HashSet::new();
-        for (n, rev) in own.iter().enumerate().rev() {
+        let mut plan: Vec<(usize, bool)> = Vec::new();
+        for (at, rev) in self.revs.iter().enumerate().filter(|(_, r)| r.device == me) {
             let frame = &rev.frame;
-            let Some(record) = record_of(frame) else {
+            let keep = match record_of(frame) {
                 // A later version's kind: not this one's to judge.
-                keep[n] = true;
-                continue;
-            };
-            keep[n] = if frame.kind == PURGE {
+                None => true,
                 // The purge itself stays for ever: another log may still hold the record.
-                purges.insert(record.clone())
-            } else if self.index.purged.contains(&record) {
-                false
-            } else if !built_on.contains(&rev.stamp()) || built_on_elsewhere.contains(&rev.stamp()) {
-                true
-            } else {
-                frame.kind == NOTE
-                    && now - frame.t <= HISTORY_MS
-                    && newer_kept.get(&record).map_or(true, |&newer| newer - frame.t >= THIN_MS)
+                Some(record) if frame.kind == PURGE => purges.insert(record),
+                Some(record) if self.index.purged.contains(&record) => false,
+                Some(record) => {
+                    let keep = !built_on.contains(&rev.stamp())
+                        || built_on_elsewhere.contains(&rev.stamp())
+                        || (frame.kind == NOTE
+                            && now - frame.t <= HISTORY_MS
+                            && older_kept.get(&record).map_or(true, |&older| frame.t - older >= THIN_MS));
+                    if keep {
+                        older_kept.insert(record, frame.t);
+                    }
+                    keep
+                }
             };
-            if keep[n] {
-                newer_kept.insert(record, frame.t);
+            plan.push((at, keep));
+        }
+        plan
+    }
+
+    /// Purges the attachments no note refers to any more, once they are
+    /// thirty days old, and removes the file of every purged attachment.
+    /// "Refers to" is a `wn-blob:<id>` in the body of any revision the logs
+    /// will still hold after this compaction.
+    fn drop_unused_blobs(&mut self, now: i64) -> Result<()> {
+        let old: Vec<String> = self
+            .state()
+            .attachments
+            .into_iter()
+            .filter(|a| now - a.created >= UNUSED_BLOB_MS)
+            .map(|a| a.id)
+            .collect();
+        if !old.is_empty() {
+            let dropped: HashSet<usize> =
+                self.plan(now).into_iter().filter(|(_, keep)| !keep).map(|(at, _)| at).collect();
+            let mut referred: HashSet<&str> = HashSet::new();
+            for (at, rev) in self.revs.iter().enumerate() {
+                let live = rev.frame.kind == NOTE
+                    && !dropped.contains(&at)
+                    && !self.index.purged.contains(&key(NOTE, &rev.frame.id));
+                let body = rev.frame.data.get("body").and_then(Value::as_str).unwrap_or_default();
+                if live {
+                    referred.extend(blob_ids(body));
+                }
+            }
+            let unused: Vec<(&str, String, Value)> = old
+                .into_iter()
+                .filter(|id| !referred.contains(id.as_str()))
+                .map(|id| (PURGE, id, json!({ "of": BLOB })))
+                .collect();
+            self.write_now(now, unused)?;
+        }
+        let io = CoreError::io("remove an unused attachment");
+        for (_, id) in self.index.purged.iter().filter(|(kind, _)| kind == BLOB) {
+            if let Ok(path) = self.blob_path(id) {
+                disk::remove_if_exists(&path).map_err(&io)?;
             }
         }
+        Ok(())
+    }
+
+    /// Rewrites this computer's log without what nothing needs any more, and
+    /// forgets it in memory too. Atomic on disk: the old log or the new one.
+    /// Runs when the vault closes, and during a long session once enough has
+    /// been written over.
+    pub fn compact(&mut self, now: i64) -> Result<()> {
+        self.stale = 0;
         // A log that is no longer the file this store left is not replaced.
-        if keep.iter().all(|kept| *kept) || !self.log_is_ours() {
+        if !self.log_is_ours() {
             return Ok(());
         }
+        self.drop_unused_blobs(now)?;
+        let plan = self.plan(now);
+        if plan.iter().all(|(_, keep)| *keep) {
+            return Ok(());
+        }
+        let me = self.device.id.clone();
 
         // A kept revision made from a dropped one now names what that one was made from.
-        let dropped: HashMap<(u64, &str), &Option<(u64, String)>> = own
+        let dropped: HashMap<(u64, &str), &Option<(u64, String)>> = plan
             .iter()
-            .zip(&keep)
-            .filter(|(_, kept)| !**kept)
-            .map(|(rev, _)| (rev.stamp(), &rev.frame.base))
+            .filter(|(_, keep)| !keep)
+            .map(|(at, _)| (self.revs[*at].stamp(), &self.revs[*at].frame.base))
             .collect();
-        let mut frames: Vec<Frame> = own
+        let mut frames: Vec<Frame> = plan
             .iter()
-            .zip(&keep)
-            .filter(|(_, kept)| **kept)
-            .map(|(rev, _)| {
-                let mut frame = rev.frame.clone();
-                for _ in 0..own.len() {
+            .filter(|(_, keep)| *keep)
+            .map(|(at, _)| {
+                let mut frame = self.revs[*at].frame.clone();
+                for _ in 0..plan.len() {
                     let older = frame.base.as_ref().and_then(|(c, d)| dropped.get(&(*c, d.as_str())));
                     match older {
                         Some(older) => frame.base = (*older).clone(),
@@ -613,25 +725,109 @@ impl Store {
 
         // A clock is never used twice, and the next one is counted from what
         // the logs hold: this log must still end above every clock it ever held.
-        let highest = own.iter().map(|r| r.frame.clock).max().unwrap_or(0);
+        let highest = plan.iter().map(|(at, _)| self.revs[*at].frame.clock).max().unwrap_or(0);
         if frames.last().map_or(true, |last| last.clock < highest) {
-            let known = self.index.heads.get(&key(DEVICE, me)).map(|&at| &self.revs[at]);
+            let known = self.index.heads.get(&key(DEVICE, &me)).map(|&at| &self.revs[at]);
             frames.push(Frame {
                 t: now,
                 clock: self.clock + 1,
                 kind: DEVICE.to_string(),
-                id: me.to_string(),
+                id: me.clone(),
                 base: known.map(|k| (k.frame.clock, k.device.clone())),
                 data: json!({ "name": self.device.name }),
             });
         }
 
-        let mut bytes = log::header(&self.vault, me);
+        let mut bytes = log::header(&self.vault, &me);
         for (n, frame) in frames.iter().enumerate() {
-            bytes.extend(log::encode(self.key.as_ref(), &self.vault, me, n as u64, frame)?);
+            bytes.extend(log::encode(self.key.as_ref(), &self.vault, &me, n as u64, frame)?);
         }
-        disk::write_atomic(&self.log_path(me), &bytes).map_err(CoreError::io("tidy the vault's log"))
+        disk::write_atomic(&self.log_path(&me), &bytes).map_err(CoreError::io("tidy the vault's log"))?;
+
+        self.own_len = bytes.len() as u64;
+        self.own_frames = frames.len() as u64;
+        self.revs.retain(|rev| rev.device != me);
+        self.revs.extend(frames.into_iter().map(|frame| Rev {
+            device: me.clone(),
+            frame,
+        }));
+        self.reindex();
+        Ok(())
     }
+
+    fn reindex(&mut self) {
+        self.clock = self.clock.max(self.revs.iter().map(|r| r.frame.clock).max().unwrap_or(0));
+        self.index = Index::of(&self.revs);
+    }
+
+    /// Closing compacts.
+    pub fn close(mut self, now: i64) -> Result<()> {
+        self.compact(now)
+    }
+
+    /// Reads what other computers' logs gained since they were last read,
+    /// and answers with what that changed. A log that reads shorter than
+    /// before, or not to its end, is a file still arriving (a sync service
+    /// writes in pieces): what was read of it before stays, and the next
+    /// change to the folder tries again. Never an error, never damage.
+    pub fn refresh(&mut self) -> Result<Changes> {
+        let before = self.state();
+        let mut changed = false;
+        for path in files_in(&self.dir.join(LOG_DIR))? {
+            let Some(writer) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if extension(&path) != Some(log::EXTENSION) || writer == self.device.id {
+                continue;
+            }
+            let stamp = file_stamp(&path);
+            if self.seen.get(writer) == Some(&stamp) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let Some(read) = log::read(&bytes, self.key.as_ref(), &self.vault, writer) else {
+                continue;
+            };
+            let known: Vec<&Frame> =
+                self.revs.iter().filter(|r| r.device == writer).map(|r| &r.frame).collect();
+            let gained = read.frames.len() >= known.len()
+                && known.iter().zip(&read.frames).all(|(old, new)| *old == new);
+            // Not what was known plus more: its computer compacted it, which
+            // is only believed of a file that reads to its end.
+            if !gained && read.tail != Tail::Clean {
+                continue;
+            }
+            self.seen.insert(writer.to_string(), stamp);
+            if read.frames.len() == known.len() && gained {
+                continue;
+            }
+            let writer = writer.to_string();
+            self.revs.retain(|rev| rev.device != writer);
+            self.revs.extend(read.frames.into_iter().map(|frame| Rev {
+                device: writer.clone(),
+                frame,
+            }));
+            changed = true;
+        }
+        if !changed {
+            return Ok(Changes::default());
+        }
+        self.reindex();
+        Ok(Changes::between(&before, &self.state()))
+    }
+}
+
+/// A file's size and time: enough to tell that it changed.
+fn file_stamp(path: &Path) -> (u64, Option<SystemTime>) {
+    fs::metadata(path).map(|m| (m.len(), m.modified().ok())).unwrap_or((0, None))
+}
+
+fn disagreement() -> CoreError {
+    CoreError::damaged(
+        "This vault's description says it has no password, but its data is not readable without one: the two disagree. If the vault is in a synced folder, wait for it to finish syncing; otherwise restore a backup.",
+    )
 }
 
 fn changed_on_disk() -> CoreError {
@@ -878,8 +1074,6 @@ pub(crate) mod tests {
             assert_eq!(log_bytes(d.path(), A), before);
             assert_eq!(files_in(&d.path().join(LOG_DIR)).unwrap().len(), 1);
         }
-        // Another computer just does not see those revisions yet.
-        assert!(open(d.path(), &None, B, 3).state().notes.is_empty());
         assert_eq!(titles(&open(d.path(), &sealed, A, 4).state()), vec!["one"]);
     }
 
@@ -1089,11 +1283,12 @@ pub(crate) mod tests {
             let mut store = open(d.path(), &key, A, 0);
             // History older than thirty days.
             store.put_notes(start - 31 * DAY_MS, &[note("n", "v0 ancient")]).unwrap();
-            // Kept: more than ten minutes before the next kept one.
+            // Kept: the first the history still reaches.
             store.put_notes(start, &[note("n", "v1 kept")]).unwrap();
-            // Dropped: closer than ten minutes to a kept one.
-            store.put_notes(start + 11 * MIN, &[note("n", "v2 close")]).unwrap();
-            store.put_notes(start + 12 * MIN, &[note("n", "v3 close")]).unwrap();
+            // Dropped: less than ten minutes after a kept one.
+            store.put_notes(start + 5 * MIN, &[note("n", "v2 close")]).unwrap();
+            store.put_notes(start + 9 * MIN, &[note("n", "v3 close")]).unwrap();
+            // Kept: ten minutes after it or more.
             store.put_notes(start + 13 * MIN, &[note("n", "v4 kept")]).unwrap();
             store.put_notes(start + 25 * MIN, &[note("n", "v5 head")]).unwrap();
             let folder = |name: &str| Folder {
@@ -1144,7 +1339,6 @@ pub(crate) mod tests {
         before.close(9).unwrap();
         let raw = log_bytes(d.path(), A);
         assert!(contains(&raw, b"what b saw"));
-        assert!(!contains(&raw, b"draft"));
         assert!(!contains(&raw, br#""a went on""#));
         assert_eq!(open(d.path(), &None, A, 10).state(), state);
         assert_eq!(open(d.path(), &None, B, 10).state(), state);
@@ -1320,6 +1514,229 @@ pub(crate) mod tests {
         assert_eq!(titles(&sealed.state()), vec!["to be sealed"]);
         assert!(!contains(&log_bytes(d.path(), A), b"to be sealed"));
         assert_eq!(files_in(&logs).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_vault_said_to_have_no_password_whose_logs_are_sealed_is_refused() {
+        // Someone swapped `vault.json` for one that says "no password".
+        let d = tempfile::tempdir().unwrap();
+        let sealed = Some(random_key());
+        open(d.path(), &sealed, B, 0).put_notes(1, &[note("n", "secret")]).unwrap();
+        let before = log_bytes(d.path(), B);
+        // This computer has no log of its own there: the other one's is enough.
+        let err = Store::open(d.path(), VAULT, None, device(A), 2).err().unwrap();
+        assert_eq!(err.code, Code::Damaged);
+        assert!(err.message.contains("disagree"));
+        assert_eq!(log_bytes(d.path(), B), before);
+        assert_eq!(files_in(&d.path().join(LOG_DIR)).unwrap().len(), 1);
+        assert_eq!(titles(&open(d.path(), &sealed, A, 3).state()), vec!["secret"]);
+    }
+
+    #[test]
+    fn a_long_session_compacts_its_log_and_its_memory() {
+        const MIN: i64 = 60 * 1000;
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut store = open(d.path(), &key, A, 0);
+            store.compact_after = 5_000;
+            let mut largest = 0;
+            // A note saved every minute for six hours.
+            for minute in 0..360 {
+                let body = format!("{} at minute {minute}", "words ".repeat(50));
+                let saved = Note {
+                    body,
+                    ..note("n", "long")
+                };
+                store.put_notes(minute * MIN, &[saved]).unwrap();
+                largest = largest.max(store.own_len);
+            }
+            // 360 revisions of some 500 bytes were written (180 KB); neither
+            // the file nor the memory ever held them all.
+            assert!(largest < 60_000, "the log reached {largest} bytes");
+            assert_eq!(store.own_len, log_bytes(d.path(), A).len() as u64);
+            assert!(store.revs.len() < 100, "{} revisions in memory", store.revs.len());
+            assert!(store.state().notes[0].body.ends_with("minute 359"));
+            // What stays is the history the rules keep: one revision per ten minutes.
+            let history = store.versions("n");
+            let ats: Vec<i64> = history.iter().map(|v| v.at / MIN).collect();
+            assert!((35..=80).contains(&history.len()), "{} versions: {ats:?}", history.len());
+            let spaced = ats.windows(2).filter(|pair| pair[0] - pair[1] >= 10).count();
+            assert!(spaced >= 30, "{ats:?}");
+            assert_eq!(ats.last(), Some(&0));
+
+            // Saves after a compaction land where the next open finds them.
+            store.put_notes(361 * MIN, &[note("m", "after")]).unwrap();
+            let state = store.state();
+            assert_eq!(open(d.path(), &key, A, 362 * MIN).state(), state);
+        }
+    }
+
+    #[test]
+    fn a_short_session_only_appends() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = open(d.path(), &None, A, 0);
+        let mut before = vec![];
+        for n in 0..50 {
+            store.put_notes(n, &[note("n", &format!("revision {n}"))]).unwrap();
+            let now = log_bytes(d.path(), A);
+            assert!(now.starts_with(&before));
+            before = now;
+        }
+        assert_eq!(store.versions("n").len(), 49);
+    }
+
+    fn linking(id: &str, blob: &str) -> Note {
+        Note {
+            body: format!("see ![scan]({BLOB_LINK}{blob}) here"),
+            ..note(id, id)
+        }
+    }
+
+    #[test]
+    fn an_attachment_no_note_refers_to_goes_after_thirty_days_and_not_before() {
+        let later = UNUSED_BLOB_MS + 100;
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut store = open(d.path(), &key, A, 0);
+            let add = |store: &mut Store, at: i64, name: &str| {
+                store.add_attachment(at, name, "text/plain", name.as_bytes()).unwrap().id
+            };
+            let in_head = add(&mut store, 0, "in a note");
+            let in_trash = add(&mut store, 0, "in a trashed note");
+            let in_history = add(&mut store, 0, "in a kept revision");
+            let in_dropped = add(&mut store, 0, "in a dropped revision");
+            let unused = add(&mut store, 0, "never linked");
+            let young = add(&mut store, later - 5, "added just now");
+            let trashed = Note {
+                deleted: Some(later - 5),
+                ..linking("t", &in_trash)
+            };
+            store.put_notes(later - 3, &[linking("h", &in_history), note("d", "no link yet")]).unwrap();
+            store.put_notes(later - 2, &[linking("n", &in_head), trashed, linking("d", &in_dropped)]).unwrap();
+            // Rewritten at once: the revision of "d" with the link comes too
+            // soon after its first to be kept; the first of "h" is history.
+            store.put_notes(later - 1, &[note("d", "no link"), note("h", "no link")]).unwrap();
+            let file = |id: &str| d.path().join(BLOB_DIR).join(id);
+
+            // Before the thirty days nothing goes.
+            let store = open(d.path(), &key, A, UNUSED_BLOB_MS - 1);
+            assert_eq!(store.state().attachments.len(), 6);
+            store.close(UNUSED_BLOB_MS - 1).unwrap();
+            assert!(file(&unused).exists() && file(&in_dropped).exists());
+
+            let store = open(d.path(), &key, A, later);
+            store.close(later).unwrap();
+            let mut left: Vec<String> =
+                open(d.path(), &key, B, later).state().attachments.into_iter().map(|a| a.id).collect();
+            left.sort();
+            let mut expected = vec![in_head.clone(), in_trash.clone(), in_history.clone(), young.clone()];
+            expected.sort();
+            assert_eq!(left, expected);
+            for kept in &expected {
+                assert!(file(kept).exists());
+            }
+            assert!(!file(&unused).exists() && !file(&in_dropped).exists());
+        }
+    }
+
+    #[test]
+    fn what_another_computer_writes_is_merged_while_the_vault_is_open() {
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let folder = |name: &str| Folder {
+                id: name.to_lowercase(),
+                name: name.into(),
+                ..Folder::default()
+            };
+            let mut a = open(d.path(), &key, A, 0);
+            a.put_notes(1, &[note("n1", "one"), note("n2", "two"), note("n3", "three")]).unwrap();
+            a.put_folders(1, &[folder("Kept"), folder("Gone")]).unwrap();
+            assert_eq!(a.refresh().unwrap(), Changes::default());
+
+            let mut b = open(d.path(), &key, B, 2);
+            let settings = VaultSettings {
+                inbox: Some("kept".into()),
+                ..VaultSettings::default()
+            };
+            b.put_notes(3, &[note("n1", "one, edited on b"), note("n4", "four")]).unwrap();
+            b.purge_notes(3, &["n2".to_string()]).unwrap();
+            b.remove_folders(3, &["gone".to_string()]).unwrap();
+            b.put_folders(3, &[folder("New")]).unwrap();
+            b.put_settings(3, &settings).unwrap();
+            let blob = b.add_attachment(3, "a.txt", "text/plain", b"words").unwrap();
+
+            let changes = a.refresh().unwrap();
+            assert_eq!(changes.notes, vec![note("n1", "one, edited on b"), note("n4", "four")]);
+            assert_eq!(changes.folders, vec![folder("New")]);
+            assert_eq!(changes.attachments, vec![blob.clone()]);
+            assert_eq!(changes.settings, Some(settings));
+            assert_eq!(changes.purged_notes, vec!["n2"]);
+            assert_eq!(changes.removed_folders, vec!["gone"]);
+            assert_eq!(a.state(), open(d.path(), &key, B, 4).state());
+            assert_eq!(a.attachment(&blob.id).unwrap().1, b"words");
+
+            // Nothing new: nothing to say.
+            assert!(a.refresh().unwrap().is_empty());
+            // What a writes next is made from what b wrote: no conflict.
+            a.put_notes(5, &[note("n1", "one, edited on a after b")]).unwrap();
+            assert_eq!(open(d.path(), &key, B, 6).state().notes.len(), 3);
+        }
+    }
+
+    #[test]
+    fn an_edit_made_without_seeing_the_others_arrives_as_a_conflict_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = open(d.path(), &None, A, 0);
+        a.put_notes(1, &[note("n", "draft")]).unwrap();
+        let mut b = open(d.path(), &None, B, 2);
+        a.put_notes(3, &[note("n", "edited on a")]).unwrap();
+        b.put_notes(3, &[note("n", "edited on b")]).unwrap();
+
+        let changes = a.refresh().unwrap();
+        let mut titles: Vec<&str> = changes.notes.iter().map(|n| n.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, vec!["edited on a (conflict)", "edited on b"]);
+        assert!(changes.purged_notes.is_empty());
+        assert_eq!(a.state(), open(d.path(), &None, B, 4).state());
+    }
+
+    #[test]
+    fn a_log_still_arriving_is_tried_again_and_never_taken_for_damage() {
+        for key in both() {
+            let d = tempfile::tempdir().unwrap();
+            let mut a = open(d.path(), &key, A, 0);
+            a.put_notes(1, &[note("n0", "zero")]).unwrap();
+            let mut b = open(d.path(), &key, B, 2);
+            b.put_notes(3, &[note("n1", "one")]).unwrap();
+            assert_eq!(a.refresh().unwrap().notes.len(), 1);
+            let path = d.path().join(LOG_DIR).join(format!("{B}.wnl"));
+            let first = log_bytes(d.path(), B);
+            b.put_notes(4, &[note("n2", "two")]).unwrap();
+            let whole = log_bytes(d.path(), B);
+
+            // The sync service has written part of the new frame, then a
+            // shorter piece of the file than was already read.
+            for arriving in [&whole[..whole.len() - 9], &first[..first.len() - 9], &whole[..30]] {
+                fs::write(&path, arriving).unwrap();
+                assert!(a.refresh().unwrap().is_empty());
+                assert_eq!(titles(&a.state()), vec!["one", "zero"]);
+            }
+            assert_eq!(fs::read(&path).unwrap(), &whole[..30]);
+
+            fs::write(&path, &whole).unwrap();
+            assert_eq!(a.refresh().unwrap().notes, vec![note("n2", "two")]);
+
+            // Its computer compacts it: a rewritten log that reads to its end is believed.
+            b.put_notes(5, &[note("n2", "two, revised")]).unwrap();
+            b.put_notes(6, &[note("n2", "two, revised again")]).unwrap();
+            assert_eq!(a.refresh().unwrap().notes.len(), 1);
+            b.close(7).unwrap();
+            assert!(log_bytes(d.path(), B).len() < whole.len() + 400);
+            assert!(a.refresh().unwrap().is_empty());
+            // Only the first of its older revisions is history now.
+            assert_eq!(a.versions("n2").len(), 1);
+            assert_eq!(a.state(), open(d.path(), &key, B, 8).state());
+        }
     }
 
     #[test]

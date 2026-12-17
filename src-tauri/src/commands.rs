@@ -11,24 +11,49 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Manager, State};
+use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::{NotificationExt, PermissionState};
+use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
 use crate::crypto::DEFAULT_KDF;
 use crate::error::{Code, CoreError, Result};
+use crate::export::ExportFile;
+use crate::import::{ImportKind, ImportSource};
 use crate::library::{Library, NewVault};
 use crate::model::{
-    now_ms, AppSettings, Attachment, Folder, Hue, Note, Opened, PasswordSet, VaultEntry,
-    VaultPatch, VaultSettings, VersionMeta,
+    now_ms, AppSettings, Attachment, BackupMeta, ChatMessage, Folder, Hue, Note, Opened,
+    PasswordSet, VaultEntry, VaultPatch, VaultSettings, VersionMeta,
 };
 use crate::session::Session;
-use crate::settings;
+use crate::store::LOG_DIR;
+use crate::watch::{self, Watching};
+use crate::{ai, export, import, settings, share};
+
+/// The main window's label, and the quick-capture window's.
+pub const MAIN: &str = "main";
+pub const CAPTURE: &str = "capture";
+/// Events the core emits to the main window.
+pub const VAULT_CHANGED: &str = "vault-changed";
+pub const CAPTURED: &str = "capture";
+
+/// The watch on the open vault's logs: `None` while no vault is open.
+#[derive(Default)]
+pub struct Watch(Mutex<Option<Watching>>);
+
+/// Which request to the model is the current one: `aiStop` moves it on, and
+/// the request in flight sees it is no longer current.
+#[derive(Default)]
+pub struct Ai(AtomicU64);
 
 pub type SessionState<'a> = State<'a, Mutex<Session>>;
 
@@ -47,7 +72,7 @@ fn places(data: &Path, app_config: &Path, debug: bool) -> (PathBuf, PathBuf) {
     }
 }
 
-fn library(app: &AppHandle) -> Result<Library> {
+pub fn library(app: &AppHandle) -> Result<Library> {
     let unknown = |_| CoreError::new(Code::Io, "Could not locate the app's folders.");
     let data = app.path().data_dir().map_err(unknown)?;
     let app_config = app.path().app_config_dir().map_err(unknown)?;
@@ -57,6 +82,50 @@ fn library(app: &AppHandle) -> Result<Library> {
         config,
         kdf: DEFAULT_KDF,
     })
+}
+
+/// Merges what other computers wrote to the vault in `dir`, if it is still
+/// the open one, and tells the main window what changed.
+fn merge(app: &AppHandle, dir: &Path) {
+    let changes = {
+        let session = app.state::<Mutex<Session>>();
+        let Ok(mut session) = session.lock() else {
+            return;
+        };
+        match session.store() {
+            Ok(store) if store.dir() == dir => store.refresh(),
+            _ => return,
+        }
+    };
+    if let Ok(changes) = changes {
+        if !changes.is_empty() {
+            let _ = app.emit_to(MAIN, VAULT_CHANGED, changes);
+        }
+    }
+}
+
+/// Watches the logs of the vault that is open now, or nothing when none is.
+/// Called after every command that may open or close a vault.
+fn rewatch(app: &AppHandle) {
+    let open = app.state::<Mutex<Session>>().lock().ok().and_then(|session| {
+        session.current().map(|open| open.dir().to_path_buf())
+    });
+    let watching = open.and_then(|dir| {
+        let logs = dir.join(LOG_DIR);
+        std::fs::create_dir_all(&logs).ok()?;
+        let app = app.clone();
+        watch::watch(&logs, watch::QUIET, move || merge(&app, &dir)).ok()
+    });
+    if let Ok(mut watch) = app.state::<Watch>().0.lock() {
+        *watch = watching;
+    }
+}
+
+/// Quitting closes the vault as `closeVault` does: compacted, backed up if due.
+pub fn quit(app: &AppHandle) {
+    if let (Ok(library), Ok(mut session)) = (library(app), app.state::<Mutex<Session>>().lock()) {
+        library.close(&mut session);
+    }
 }
 
 // ── vaults ────────────────────────────────────────────────────────────────
@@ -83,7 +152,9 @@ pub fn create_vault(
         icon,
         dir: dir.as_deref(),
     };
-    library(&app)?.create(&mut session.lock().unwrap(), new)
+    let created = library(&app)?.create(&mut session.lock().unwrap(), new);
+    rewatch(&app);
+    created
 }
 
 #[tauri::command(async)]
@@ -94,7 +165,9 @@ pub fn open_vault(
     password: Option<Secret>,
 ) -> Result<Opened> {
     let password = password.as_ref().map(|p| p.as_str());
-    library(&app)?.open(&mut session.lock().unwrap(), &id, password)
+    let opened = library(&app)?.open(&mut session.lock().unwrap(), &id, password);
+    rewatch(&app);
+    opened
 }
 
 #[tauri::command(async)]
@@ -105,17 +178,20 @@ pub fn open_with_recovery_key(
     recovery_key: Secret,
     new_password: Secret,
 ) -> Result<Opened> {
-    library(&app)?.open_with_recovery_key(
+    let opened = library(&app)?.open_with_recovery_key(
         &mut session.lock().unwrap(),
         &id,
         &recovery_key,
         &new_password,
-    )
+    );
+    rewatch(&app);
+    opened
 }
 
 #[tauri::command(async)]
-pub fn close_vault(session: SessionState<'_>) -> Result<()> {
-    session.lock().unwrap().close();
+pub fn close_vault(app: AppHandle, session: SessionState<'_>) -> Result<()> {
+    library(&app)?.close(&mut session.lock().unwrap());
+    rewatch(&app);
     Ok(())
 }
 
@@ -164,12 +240,16 @@ pub fn move_vault(
 
 #[tauri::command(async)]
 pub fn forget_vault(app: AppHandle, session: SessionState<'_>, id: String) -> Result<()> {
-    library(&app)?.forget(&mut session.lock().unwrap(), &id)
+    let forgotten = library(&app)?.forget(&mut session.lock().unwrap(), &id);
+    rewatch(&app);
+    forgotten
 }
 
 #[tauri::command(async)]
 pub fn delete_vault(app: AppHandle, session: SessionState<'_>, id: String) -> Result<()> {
-    library(&app)?.delete(&mut session.lock().unwrap(), &id)
+    let deleted = library(&app)?.delete(&mut session.lock().unwrap(), &id);
+    rewatch(&app);
+    deleted
 }
 
 // ── records of the open vault ─────────────────────────────────────────────
@@ -246,7 +326,226 @@ pub fn get_settings(app: AppHandle) -> Result<AppSettings> {
 
 #[tauri::command(async)]
 pub fn set_settings(app: AppHandle, patch: Map<String, Value>) -> Result<AppSettings> {
-    settings::set(&library(&app)?.config, &patch)
+    let config = library(&app)?.config;
+    let before = settings::get(&config).capture_shortcut;
+    let set = settings::set(&config, &patch)?;
+    if set.capture_shortcut != before {
+        register_capture(&app, &set.capture_shortcut);
+    }
+    Ok(set)
+}
+
+// ── backups ───────────────────────────────────────────────────────────────
+
+#[tauri::command(async)]
+pub fn backup_now(app: AppHandle, session: SessionState<'_>) -> Result<BackupMeta> {
+    library(&app)?.backup_now(&mut session.lock().unwrap())
+}
+
+#[tauri::command(async)]
+pub fn list_backups(app: AppHandle) -> Result<Vec<BackupMeta>> {
+    Ok(library(&app)?.list_backups())
+}
+
+#[tauri::command(async)]
+pub fn restore_backup(app: AppHandle, session: SessionState<'_>, id: String) -> Result<VaultEntry> {
+    library(&app)?.restore_backup(&session.lock().unwrap(), &id)
+}
+
+// ── dialogs ───────────────────────────────────────────────────────────────
+
+fn picked(path: Option<tauri_plugin_dialog::FilePath>) -> Option<String> {
+    Some(path?.into_path().ok()?.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+pub fn pick_folder(app: AppHandle, title: String) -> Option<String> {
+    picked(app.dialog().file().set_title(title).blocking_pick_folder())
+}
+
+#[tauri::command(async)]
+pub fn pick_file(app: AppHandle, title: String, extensions: Vec<String>) -> Option<String> {
+    let mut dialog = app.dialog().file().set_title(title);
+    if !extensions.is_empty() {
+        let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter("Files", &extensions);
+    }
+    picked(dialog.blocking_pick_file())
+}
+
+#[tauri::command(async)]
+pub fn pick_save(app: AppHandle, title: String, name: String) -> Option<String> {
+    picked(app.dialog().file().set_title(title).set_file_name(name).blocking_save_file())
+}
+
+// ── import, export, shared notes ──────────────────────────────────────────
+
+#[tauri::command(async)]
+pub fn read_import(session: SessionState<'_>, path: PathBuf, kind: ImportKind) -> Result<ImportSource> {
+    import::read(session.lock().unwrap().store()?, &path, kind, now_ms())
+}
+
+#[tauri::command(async)]
+pub fn write_export(session: SessionState<'_>, dir: PathBuf, files: Vec<ExportFile>) -> Result<()> {
+    export::write(session.lock().unwrap().current(), &dir, &files)
+}
+
+#[tauri::command(async)]
+pub fn write_shared(
+    session: SessionState<'_>,
+    path: PathBuf,
+    password: Secret,
+    notes: Vec<Note>,
+) -> Result<()> {
+    share::write(session.lock().unwrap().store()?, &path, &password, &notes, &DEFAULT_KDF)
+}
+
+#[tauri::command(async)]
+pub fn read_shared(session: SessionState<'_>, path: PathBuf, password: Secret) -> Result<Vec<Note>> {
+    let mut session = session.lock().unwrap();
+    session.store()?;
+    // A wrong password counts as any other wrong password does.
+    let shared = session.guarded(|| share::open(&path, &password))?;
+    share::take(session.store()?, shared, now_ms())
+}
+
+// ── the local model ───────────────────────────────────────────────────────
+
+#[tauri::command(async)]
+pub fn ai_models(app: AppHandle) -> Result<Vec<String>> {
+    ai::models(&settings::get(&library(&app)?.config).ai_endpoint)
+}
+
+#[tauri::command(async)]
+pub fn ai_chat(
+    app: AppHandle,
+    turn: State<'_, Ai>,
+    model: String,
+    messages: Vec<ChatMessage>,
+    on_token: Channel<String>,
+) -> Result<String> {
+    let endpoint = settings::get(&library(&app)?.config).ai_endpoint;
+    // A new request is the current one; one still in flight stops.
+    let mine = turn.0.fetch_add(1, Ordering::SeqCst) + 1;
+    ai::chat(
+        &endpoint,
+        &model,
+        &messages,
+        &|| turn.0.load(Ordering::SeqCst) != mine,
+        &mut |token| {
+            let _ = on_token.send(token.to_string());
+        },
+    )
+}
+
+#[tauri::command(async)]
+pub fn ai_stop(turn: State<'_, Ai>) -> Result<()> {
+    turn.0.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+// ── small ones ────────────────────────────────────────────────────────────
+
+/// A notification the person refused to allow is not a failure.
+#[tauri::command(async)]
+pub fn notify(app: AppHandle, title: String, body: String) -> Result<()> {
+    let notification = app.notification();
+    let allowed = match notification.permission_state() {
+        Ok(PermissionState::Granted) => true,
+        Ok(_) => matches!(notification.request_permission(), Ok(PermissionState::Granted)),
+        Err(_) => false,
+    };
+    if allowed {
+        let _ = notification.builder().title(title).body(body).show();
+    }
+    Ok(())
+}
+
+/// Only what a note can sensibly link to: a web page or a mail address.
+fn opens_outside(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"))
+}
+
+#[tauri::command(async)]
+pub fn open_external(app: AppHandle, url: String) -> Result<()> {
+    if !opens_outside(&url) {
+        return Err(CoreError::invalid("Only web and mail links are opened outside the app."));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| CoreError::new(Code::Io, format!("Could not open the link: {e}.")))
+}
+
+#[tauri::command(async)]
+pub fn set_content_protected(app: AppHandle, on: bool) -> Result<()> {
+    let window = app
+        .get_webview_window(MAIN)
+        .ok_or_else(|| CoreError::new(Code::Unavailable, "The main window is not open."))?;
+    window
+        .set_content_protected(on)
+        .map_err(|e| CoreError::new(Code::Io, format!("Could not change the window's protection: {e}.")))
+}
+
+// ── quick capture ─────────────────────────────────────────────────────────
+
+/// Shows the capture window, making it the first time.
+fn show_capture(app: &AppHandle) {
+    let window = app.get_webview_window(CAPTURE).or_else(|| {
+        WebviewWindowBuilder::new(app, CAPTURE, WebviewUrl::App("index.html#capture".into()))
+            .title("Quick capture")
+            .inner_size(560.0, 180.0)
+            .center()
+            .decorations(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .build()
+            .ok()
+    });
+    if let Some(window) = window {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Makes `shortcut` the system-wide key that opens quick capture; empty:
+/// none. A shortcut the system refuses is said on the console and the app
+/// goes on without it.
+pub fn register_capture(app: &AppHandle, shortcut: &str) {
+    let shortcuts = app.global_shortcut();
+    let _ = shortcuts.unregister_all();
+    if shortcut.trim().is_empty() {
+        return;
+    }
+    let registered = shortcuts.on_shortcut(shortcut.trim(), |app, _, event| {
+        if event.state == ShortcutState::Pressed {
+            // Windows are made on the main thread.
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || show_capture(&handle));
+        }
+    });
+    if let Err(e) = registered {
+        eprintln!("WNotes: the quick-capture shortcut \"{shortcut}\" could not be registered: {e}");
+    }
+}
+
+fn hide_capture(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(CAPTURE) {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command(async)]
+pub fn capture_submit(app: AppHandle, text: String) -> Result<()> {
+    hide_capture(&app);
+    app.emit_to(MAIN, CAPTURED, text)
+        .map_err(|e| CoreError::new(Code::Io, format!("Could not hand the capture to the main window: {e}.")))
+}
+
+#[tauri::command(async)]
+pub fn capture_cancel(app: AppHandle) -> Result<()> {
+    hide_capture(&app);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -262,6 +561,16 @@ mod tests {
         for not_bytes in [serde_json::json!([0, 256]), serde_json::json!({ "name": "x" })] {
             let err = body_bytes(&InvokeBody::Json(not_bytes)).unwrap_err();
             assert_eq!(err.code, Code::Invalid);
+        }
+    }
+
+    #[test]
+    fn only_web_and_mail_links_are_opened_outside() {
+        for fine in ["https://example.com/a?b=c", "http://example.com", "mailto:someone@example.com"] {
+            assert!(opens_outside(fine), "{fine}");
+        }
+        for refused in ["file:///etc/passwd", "javascript:alert(1)", "smb://server/share", "wnblob://localhost/x", "/Applications/Calculator.app", "example.com", ""] {
+            assert!(!opens_outside(refused), "{refused}");
         }
     }
 

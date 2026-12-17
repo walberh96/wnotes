@@ -1,0 +1,25 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "WNotes",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
+        "resizable": true,
+        "shadow": true,
+        "transparent": false,
+        "decorations": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": [
+      "appimage",
+      "deb"
+    ]
+  }
+}

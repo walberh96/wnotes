@@ -1,6 +1,6 @@
 [package]
 name = "wnotes"
-version = "0.1.0"
+version = "0.2.0"
 description = "Encrypted notes and tasks, kept only on your computer"
 authors = ["WNotes"]
 edition = "2021"
@@ -25,9 +25,19 @@ uuid = { version = "1", features = ["v4", "serde", "v5"] }
 thiserror = "2"
 gethostname = "1.1.0"
 percent-encoding = "2.3.2"
-
-[dev-dependencies]
+notify = "8.2.0"
+tar = "0.4.47"
+base64 = "0.23.1"
+md-5 = "0.10.6"
 tempfile = "3"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
+ureq = { version = "3.2.1", default-features = false }
 
 [profile.release]
 panic = "abort"
