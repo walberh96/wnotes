@@ -64,6 +64,10 @@ interface State {
   focus: boolean;
   save: SaveState;
   saveError: string | null;
+  /** What the core found on disk that the person must be told (a log cut back, or gone). */
+  warnings: string[];
+  /** Why the core closed the vault by itself, until it is read. */
+  closedReason: string | null;
   /** What another computer just changed: the open notes among them (the editor takes their new
    *  text), and how many records in all. */
   remote: { ids: Id[]; count: number; at: number };
@@ -83,6 +87,8 @@ interface State {
   setPassword(current: string | null, next: string | null): Promise<void>;
   newRecoveryKey(password: string): Promise<void>;
   dismissRecoveryKey(): void;
+  dismissWarnings(): void;
+  dismissClosed(): void;
 
   /** Makes a note where the scope says (its folder, its tag) and opens it. */
   createNote(init?: Partial<Note>): Id;
@@ -190,6 +196,7 @@ const closed = {
   focus: false,
   save: "idle" as SaveState,
   saveError: null as string | null,
+  warnings: [] as string[],
   remote: { ids: [] as Id[], count: 0, at: 0 },
 };
 
@@ -236,6 +243,8 @@ export const useStore = create<State>((set, get) => {
       status: "open",
       current: o.entry,
       recoveryKey: o.recoveryKey,
+      warnings: o.warnings ?? [],
+      closedReason: null,
       notes: byId(o.state.notes),
       folders: byId(o.state.folders),
       attachments: byId(o.state.attachments),
@@ -270,6 +279,7 @@ export const useStore = create<State>((set, get) => {
       active: s.active && gone.has(s.active) ? (tabs[0] ?? null) : s.active,
       split: s.split && gone.has(s.split) ? null : s.split,
       selected: s.selected.filter((id) => !gone.has(id)),
+      warnings: c.warnings?.length ? [...s.warnings, ...c.warnings] : s.warnings,
       remote: {
         ids: incoming.map((n) => n.id).filter((id) => id === s.active || id === s.split),
         count: incoming.length + c.folders.length + c.purgedNotes.length + c.removedFolders.length,
@@ -291,6 +301,7 @@ export const useStore = create<State>((set, get) => {
     platform: "browser",
     vaults: [],
     recoveryKey: null,
+    closedReason: null,
     app: DEFAULT_APP_SETTINGS,
     ...closed,
 
@@ -299,7 +310,30 @@ export const useStore = create<State>((set, get) => {
         const b = await backend();
         made = b;
         unsubscribe.forEach((off) => off());
-        unsubscribe = [b.onChanged(apply), b.onCapture((text) => get().capture(text))];
+        unsubscribe = [
+          b.onChanged(apply),
+          b.onCapture((text) => get().capture(text)),
+          // the core closed the vault itself: nothing is written, the person is told why
+          b.onClosed((reason) => {
+            forget();
+            set({ ...closed, status: "home", recoveryKey: null, closedReason: reason });
+            void get().refreshVaults().catch(() => {});
+          }),
+          b.onDescribed((entry) =>
+            set((s) => ({
+              vaults: s.vaults.map((v) => (v.id === entry.id ? entry : v)),
+              current: s.current?.id === entry.id ? entry : s.current,
+            })),
+          ),
+          // write what is pending, then let the app go; with a failed save the core's own
+          // three seconds decide
+          b.onQuitRequested(() => {
+            void get()
+              .flush()
+              .then(() => (get().save === "error" ? undefined : b.quit()))
+              .catch(() => {});
+          }),
+        ];
         const [app, vaults] = await Promise.all([b.getSettings(), b.listVaults()]);
         set({ status: "home", platform: b.platform, app: { ...DEFAULT_APP_SETTINGS, ...app }, vaults, bootError: null });
         // an unprotected vault that was open last time opens again by itself
@@ -384,6 +418,8 @@ export const useStore = create<State>((set, get) => {
     newRecoveryKey: async (password) => set({ recoveryKey: await (await backend()).newRecoveryKey(password) }),
 
     dismissRecoveryKey: () => set({ recoveryKey: null }),
+    dismissWarnings: () => set({ warnings: [] }),
+    dismissClosed: () => set({ closedReason: null }),
 
     createNote: (init = {}) => {
       const { scope } = get();
@@ -437,7 +473,8 @@ export const useStore = create<State>((set, get) => {
       const source = get().notes[id];
       if (!source) return id;
       const now = Date.now();
-      const copy: Note = { ...source, id: newId(), title: `${source.title || "Untitled"} copy`, pinned: false, daily: null, created: now, updated: now };
+      // a new note: it stands at no revision yet
+      const copy: Note = { ...source, id: newId(), title: `${source.title || "Untitled"} copy`, pinned: false, daily: null, created: now, updated: now, rev: undefined };
       putNotes([copy]);
       return copy.id;
     },
@@ -733,7 +770,17 @@ export const useStore = create<State>((set, get) => {
           const notes = batch.notes.flatMap((id) => (s.notes[id] ? [s.notes[id]] : []));
           const folders = batch.folders.flatMap((id) => (s.folders[id] ? [s.folders[id]] : []));
           if (folders.length) await b.putFolders(folders);
-          if (notes.length) await b.putNotes(notes);
+          if (notes.length) {
+            const saved = await b.putNotes(notes);
+            // each note now stands at the revision the core gave it; a copy the core made of an
+            // edit this one had not seen comes in as a note of its own
+            set((now) => {
+              const next = { ...now.notes };
+              for (const [id, rev] of Object.entries(saved.revs)) if (next[id]) next[id] = { ...next[id], rev };
+              for (const copy of saved.conflicts) next[copy.id] = copy;
+              return { notes: next };
+            });
+          }
           if (batch.purged.length) await b.purgeNotes(batch.purged);
           if (batch.removedFolders.length) await b.removeFolders(batch.removedFolders);
           if (batch.settings) await b.putSettings(s.settings);

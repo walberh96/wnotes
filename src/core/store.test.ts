@@ -259,6 +259,79 @@ describe("tabs", () => {
   });
 });
 
+describe("revisions", () => {
+  it("keeps the revision a save answers and sends it back as the next save's base", async () => {
+    await openStudio();
+    const id = store().createNote({ title: "Rev" });
+    await store().flush();
+    const first = store().notes[id].rev;
+    expect(first).toBeTruthy();
+    expect(store().save).toBe("idle"); // taking the revision is not an edit
+
+    const sent: (string | undefined)[] = [];
+    const put = b.putNotes.bind(b);
+    b.putNotes = async (list: Note[]) => {
+      sent.push(...list.filter((n) => n.id === id).map((n) => n.rev));
+      return put(list);
+    };
+    store().updateNote(id, { body: "more" });
+    await store().flush();
+    expect(sent).toEqual([first]);
+    expect(store().notes[id].rev).not.toBe(first);
+    const twin = store().duplicateNote(id);
+    expect(store().notes[twin].rev).toBeUndefined();
+  });
+
+  it("takes in the copies a save made of edits it had not seen", async () => {
+    await openStudio();
+    const plan = titled("Atlas 2.0 release plan");
+    const put = b.putNotes.bind(b);
+    b.putNotes = async (list: Note[]) => {
+      const saved = await put(list);
+      return { ...saved, conflicts: [{ ...plan, id: "copy-1", title: "Atlas 2.0 release plan (conflict)" }] };
+    };
+    store().updateNote(plan.id, { body: "mine" });
+    await store().flush();
+    expect(store().notes["copy-1"].title).toBe("Atlas 2.0 release plan (conflict)");
+    expect(store().save).toBe("idle");
+  });
+});
+
+describe("what the core decides by itself", () => {
+  it("goes back to the vaults with the reason when the core closes the vault", async () => {
+    let close!: (reason: string) => void;
+    b.onClosed = (listener) => {
+      close = listener;
+      return () => {};
+    };
+    await openStudio();
+    store().createNote({ title: "Unwritten" });
+    close("The vault's password was changed on another computer.");
+    expect(store()).toMatchObject({ status: "home", closedReason: "The vault's password was changed on another computer." });
+    expect(notes()).toEqual([]);
+    store().dismissClosed();
+    expect(store().closedReason).toBeNull();
+  });
+
+  it("writes what is pending before it lets the app quit", async () => {
+    let ask!: () => void;
+    b.onQuitRequested = (listener) => {
+      ask = listener;
+      return () => {};
+    };
+    const quit = vi.fn(async () => {});
+    b.quit = quit;
+    await openStudio();
+    const id = store().createNote({ title: "Last words" });
+    ask();
+    await vi.waitFor(() => expect(quit).toHaveBeenCalled());
+    await store().closeVault();
+    const studio = store().vaults.find((v) => v.name === "Studio")!;
+    await store().openVault(studio.id, SAMPLE_PASSWORD);
+    expect(store().notes[id].title).toBe("Last words");
+  });
+});
+
 describe("settings", () => {
   it("puts a setting back when the core refuses it", async () => {
     await store().boot();
