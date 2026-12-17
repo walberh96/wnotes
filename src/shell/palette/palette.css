@@ -1,0 +1,161 @@
+/* The command palette. */
+.pal-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: var(--scrim);
+}
+.pal {
+  position: absolute;
+  left: 50%;
+  top: min(86px, 10%);
+  z-index: 41;
+  width: min(620px, calc(100% - 32px));
+  margin-left: max(-310px, calc(-50% + 16px));
+  max-height: calc(100% - min(86px, 10%) - 24px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--card) 86%, var(--raised));
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  transform-origin: 50% 0;
+}
+.pal-q {
+  height: 58px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 var(--s-4) 0 18px;
+  color: var(--tx-3);
+  box-shadow: inset 0 -1px 0 var(--line);
+  --icon: 19px;
+}
+.pal-q input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  font: 500 var(--fs-xl) / 1 var(--f-ui);
+  color: var(--tx);
+  caret-color: var(--vault);
+}
+.pal-q input::placeholder {
+  color: var(--tx-3);
+  font-weight: 400;
+}
+.pal-q input:focus-visible {
+  outline: none;
+}
+.pal-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: var(--s-2) var(--s-2) 2px;
+}
+.pal-label {
+  padding: 10px 10px 8px;
+}
+.pr {
+  position: relative;
+  height: 52px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 var(--s-3) 0 10px;
+  cursor: pointer;
+}
+.pr[data-kind="command"],
+.pr[data-kind="create"] {
+  height: 44px;
+}
+.pi {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--edge);
+  display: grid;
+  place-items: center;
+  color: var(--tx-2);
+  flex: none;
+  --icon: 16px;
+}
+.pr[data-hue] .pi {
+  background: var(--hue-soft);
+}
+.pr[data-kind="command"] .pi,
+.pr[data-kind="create"] .pi {
+  width: 28px;
+  height: 28px;
+}
+.pi .dot {
+  width: 9px;
+  height: 9px;
+}
+.pt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pt b {
+  font: 500 14px / 1.15 var(--f-ui);
+  color: var(--tx);
+}
+.pt small {
+  font: 400 var(--fs-sm) / 1.15 var(--f-ui);
+  color: var(--tx-3);
+}
+/* the match, underlined in the vault's hue */
+.pr u {
+  text-decoration: none;
+  color: var(--tx);
+  box-shadow: inset 0 -2px 0 var(--vault);
+}
+.pal-ring {
+  position: absolute;
+  left: var(--s-2);
+  right: var(--s-2);
+  top: 0;
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: 2;
+  box-shadow:
+    inset 0 0 0 1.75px var(--vault),
+    0 0 0 4px var(--vault-soft);
+  background: color-mix(in srgb, var(--vault) 7%, transparent);
+}
+.pal-none {
+  padding: 28px var(--s-4) 30px;
+  text-align: center;
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx-3);
+}
+.pal-foot {
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--s-4);
+  font: 400 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+  box-shadow: inset 0 1px 0 var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pal-foot span:not(.grow) {
+  margin-right: var(--s-2);
+}
+.pal-enter {
+  display: inline-grid;
+  place-items: center;
+  --icon: 11px;
+}
