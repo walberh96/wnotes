@@ -259,6 +259,17 @@ describe("tabs", () => {
   });
 });
 
+describe("settings", () => {
+  it("puts a setting back when the core refuses it", async () => {
+    await store().boot();
+    b.setSettings = async () => {
+      throw { code: "invalid", message: "Not that." };
+    };
+    await expect(store().setAppSettings({ editorSize: 20 })).rejects.toMatchObject({ code: "invalid" });
+    expect(store().app.editorSize).toBe(16);
+  });
+});
+
 describe("another computer's changes", () => {
   it("replace a note, unless it has edits that are not written yet", async () => {
     await openStudio();

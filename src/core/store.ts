@@ -244,7 +244,7 @@ export const useStore = create<State>((set, get) => {
         ? get().vaults.map((v) => (v.id === o.entry.id ? o.entry : v))
         : [...get().vaults, o.entry],
     });
-    void get().setAppSettings({ lastVault: o.entry.id });
+    void get().setAppSettings({ lastVault: o.entry.id }).catch(() => {});
     const waiting = captures;
     captures = [];
     waiting.forEach((text) => get().capture(text));
@@ -657,8 +657,16 @@ export const useStore = create<State>((set, get) => {
     },
 
     setAppSettings: async (patch) => {
+      const before = get().app;
       set((s) => ({ app: { ...s.app, ...patch } }));
-      await (await backend()).setSettings(patch);
+      try {
+        await (await backend()).setSettings(patch);
+      } catch (e) {
+        // what the core refused is not shown as set
+        const back = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof AppSettings]]));
+        set((s) => ({ app: { ...s.app, ...back } }));
+        throw e;
+      }
     },
 
     setScreen: (screen) => set({ screen, active: null }),
