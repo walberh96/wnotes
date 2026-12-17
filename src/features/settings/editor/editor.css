@@ -1,0 +1,55 @@
+/* The editor's sample: a note's text as the settings make it. */
+.ed-sample {
+  position: relative;
+  margin: 0;
+  height: 196px;
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--board);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  overflow: hidden;
+}
+.ed-stage {
+  height: 100%;
+}
+.ed-column {
+  /* the editor's own measure: as many characters of its face as the setting says */
+  width: var(--editor-width);
+  font: 400 var(--editor-size) / 1.6 var(--editor-font);
+  color: var(--tx-doc);
+  /* no transition: the zoom follows the column in the same frame, so it never spills */
+  transform: scale(var(--zoom));
+  transform-origin: 0 0;
+  /* the column's edge down the whole sample, so its width shows even where the lines end short */
+  min-height: calc(100% / var(--zoom));
+  box-shadow: 1px 0 0 var(--line);
+}
+.ed-column p + p {
+  margin-top: 0.8em;
+}
+/* the text runs out under the sheet's edge rather than being cut by it */
+.ed-sample::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 44px;
+  background: linear-gradient(to top, var(--board), transparent);
+  pointer-events: none;
+}
+.ed-caption {
+  position: absolute;
+  right: var(--s-3);
+  bottom: var(--s-2);
+  z-index: 1;
+  padding: 3px 7px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  font: 500 var(--fs-xs) / 1.2 var(--f-ui);
+  color: var(--tx-2);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity var(--t-fade) var(--ease);
+}
+.ed-caption[data-shown] {
+  opacity: 1;
+}
