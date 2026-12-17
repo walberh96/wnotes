@@ -85,11 +85,13 @@ mod tests {
 
     #[test]
     fn only_a_debug_build_starts_with_the_folder_the_environment_names() {
-        let named = || Some("/tmp/selftest".to_string());
-        let inside = Path::new("/tmp/selftest/out/report.json");
-        assert!(Grants::at_start(true, named()).check(inside).is_ok());
-        assert!(Grants::at_start(false, named()).check(inside).is_err());
-        assert!(Grants::at_start(true, None).check(inside).is_err());
-        assert!(Grants::at_start(true, Some("  ".into())).check(Path::new("/")).is_err());
+        // a path is absolute only with a drive on Windows
+        let root = if cfg!(windows) { "C:\\tmp\\selftest" } else { "/tmp/selftest" };
+        let named = || Some(root.to_string());
+        let inside = Path::new(root).join("out").join("report.json");
+        assert!(Grants::at_start(true, named()).check(&inside).is_ok());
+        assert!(Grants::at_start(false, named()).check(&inside).is_err());
+        assert!(Grants::at_start(true, None).check(&inside).is_err());
+        assert!(Grants::at_start(true, Some("  ".into())).check(Path::new(root)).is_err());
     }
 }
