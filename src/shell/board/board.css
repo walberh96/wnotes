@@ -1,0 +1,554 @@
+/* The board: its top bar, the cards, the list, the selection. */
+.board {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── the top bar ───────────────────────────────────────────────────────────── */
+.bar {
+  height: var(--bar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 22px;
+}
+.bar-name {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 28%;
+  margin-right: 14px;
+}
+.vname {
+  font: 700 25px / 1.2 var(--f-display);
+  letter-spacing: -0.01em;
+}
+.bar-chips {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* room for the focus ring, which a scrolling box would cut */
+  padding: 5px 28px 5px 4px;
+  margin: 0 0 0 -4px;
+  -webkit-mask-image: linear-gradient(to right, var(--ground) calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, var(--ground) calc(100% - 28px), transparent);
+}
+.bar-chips::-webkit-scrollbar {
+  display: none;
+}
+.chip-drop {
+  display: inline-flex;
+  border-radius: var(--r-full);
+  flex: none;
+  transition: box-shadow var(--t-fade) var(--ease);
+}
+.chip-drop.target {
+  box-shadow:
+    0 0 0 2px var(--hue),
+    0 0 0 6px var(--hue-soft);
+}
+.bar-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.find {
+  width: 212px;
+  height: var(--control-h);
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 9px 0 10px;
+  color: var(--tx-3);
+  font: 400 var(--fs-md) / 1 var(--f-ui);
+  cursor: text;
+  transition:
+    box-shadow var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+  --icon: 16px;
+}
+.find span {
+  flex: 1;
+  text-align: left;
+}
+.find:hover {
+  color: var(--tx-2);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.seg {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.seg .ib {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--tx-3);
+  --icon: 16px;
+}
+.seg .ib.on {
+  color: var(--tx);
+}
+@media (max-width: 1100px) {
+  .find {
+    width: var(--control-h);
+    padding: 0;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .find span,
+  .find .kbd {
+    display: none;
+  }
+}
+
+/* ── what the board shows ──────────────────────────────────────────────────── */
+.blabel {
+  height: 28px;
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: 0 22px;
+  font-size: var(--fs-sm);
+}
+.blabel .clip {
+  line-height: 1.2;
+}
+.blabel b {
+  font-weight: 600;
+  color: var(--tx-2);
+}
+.blabel i {
+  font-style: normal;
+  margin: 0 0.7em;
+}
+.blabel em {
+  font-style: normal;
+  margin-left: 1.4em;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+.blabel .btn {
+  margin-top: -8px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  /* the cards' own lift and glow need air at the edges */
+  padding: 6px 22px 96px;
+}
+
+/* ── cards ─────────────────────────────────────────────────────────────────── */
+.cards {
+  position: relative;
+}
+.slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+/* once the first hand is on the table, a card that changes place slides there */
+.cards.settled .slot {
+  transition: transform var(--t-spring) var(--spring);
+}
+.slot:hover,
+.slot:focus-within {
+  z-index: 2;
+}
+.card {
+  position: relative;
+  padding: 21px 18px 18px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  /* its notebook's hue along the top edge, and a hairline around: both follow the corners
+     and cost nothing to draw, which matters with hundreds of cards */
+  box-shadow:
+    inset 0 3px 0 color-mix(in srgb, var(--hue) 82%, var(--card)),
+    inset 0 0 0 1px var(--edge);
+  cursor: pointer;
+  transition:
+    transform var(--t-spring) var(--spring),
+    box-shadow var(--t-fade) var(--ease),
+    opacity var(--t-fade) var(--ease);
+}
+/* only the card under the pointer lifts, glows and is drawn in depth: the rest of the board
+   stays flat, with no shadow to blur */
+.card:hover,
+.card:focus-visible {
+  transform: translateY(-4px);
+  box-shadow:
+    inset 0 3px 0 color-mix(in srgb, var(--hue) 88%, var(--tx)),
+    inset 0 0 0 1px var(--edge),
+    var(--shadow-hover),
+    0 0 0 1px color-mix(in srgb, var(--hue) 34%, transparent),
+    0 8px 46px color-mix(in srgb, var(--hue) 15%, transparent);
+}
+.card:active {
+  transform: translateY(-1px);
+}
+.card.tilting {
+  transform: perspective(1400px) translateY(-4px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition:
+    transform var(--t-press) linear,
+    box-shadow var(--t-fade) var(--ease),
+    opacity var(--t-fade) var(--ease);
+}
+/* its note is open: the sheet is the card now */
+.card.gone {
+  opacity: 0;
+  transition: none;
+}
+.card.selected,
+.card.selected:hover {
+  box-shadow:
+    inset 0 3px 0 color-mix(in srgb, var(--hue) 82%, var(--card)),
+    inset 0 0 0 2px var(--vault);
+  background: color-mix(in srgb, var(--vault) 6%, var(--card));
+}
+.card-check {
+  position: absolute;
+  right: 12px;
+  top: 14px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--vault);
+  color: var(--tx-on-hue);
+  display: grid;
+  place-items: center;
+  --icon: 13px;
+}
+.card-check svg {
+  stroke-width: 2.8px;
+}
+.card.selected .card-pin {
+  display: none;
+}
+.card-nb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 14px;
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+.card-nb .clip {
+  flex: 1;
+  line-height: 14px;
+}
+.card-pin {
+  width: 24px;
+  height: 24px;
+  margin: -5px -5px -5px 0;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--tx-3);
+  opacity: 0;
+  transition:
+    opacity var(--t-fade) var(--ease),
+    background var(--t-fade) var(--ease);
+  --icon: 15px;
+}
+.card-pin.on {
+  opacity: 1;
+  color: var(--hue);
+}
+.card:hover .card-pin,
+.card:focus-within .card-pin {
+  opacity: 1;
+}
+.card-pin:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.card h3 {
+  margin-top: 11px;
+  font: 650 var(--fs-xl) / 1.25 var(--f-display);
+  letter-spacing: -0.005em;
+  color: var(--tx);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card h3.untitled,
+.row-title.untitled {
+  color: var(--tx-3);
+}
+.card p {
+  margin-top: 7px;
+  font: 400 13.5px / 1.5 var(--f-ui);
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card-tasks {
+  margin-top: 11px;
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.card-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 400 13.5px / 1.25 var(--f-ui);
+  color: var(--tx-2);
+  min-width: 0;
+}
+.card-tasks li.done span {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.card-foot {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  min-width: 0;
+}
+.card-foot .tag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.card-foot time {
+  margin-left: auto;
+  padding-left: 6px;
+  font: 400 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+  white-space: nowrap;
+  flex: none;
+}
+.card-foot .ring {
+  margin-left: 4px;
+}
+.card-actions {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  box-shadow: inset 0 1px 0 var(--line);
+}
+/* a pinned card: larger, and over two columns its tasks sit beside its words */
+.card.pinned h3 {
+  font-size: 23px;
+  line-height: 1.15;
+  margin-top: 13px;
+}
+.card.pinned p {
+  font-size: 14px;
+  margin-top: 9px;
+  -webkit-line-clamp: 4;
+}
+.card-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 244px);
+  gap: 22px;
+}
+.card-grid .card-tasks {
+  margin-top: 15px;
+  padding-left: 20px;
+  box-shadow: inset 1px 0 0 var(--line);
+  align-content: start;
+}
+.cards.compact .card {
+  padding: 16px 14px 14px;
+}
+.cards.compact .card h3 {
+  font-size: var(--fs-lg);
+  margin-top: 9px;
+}
+.cards.compact .card.pinned h3 {
+  font-size: 19px;
+}
+.cards.compact .card p,
+.cards.compact .card-tasks li {
+  font-size: 12.5px;
+}
+.cards.compact .card p {
+  -webkit-line-clamp: 2;
+}
+.cards.compact .card-foot {
+  margin-top: 10px;
+}
+
+/* ── the list ──────────────────────────────────────────────────────────────── */
+.rows {
+  display: grid;
+  gap: 2px;
+}
+.row,
+.rows-head {
+  display: grid;
+  grid-template-columns: 28px minmax(140px, 2fr) minmax(0, 3fr) minmax(72px, 1fr) 64px minmax(92px, max-content);
+  align-items: center;
+  column-gap: var(--s-3);
+  padding: 0 var(--s-3) 0 var(--s-2);
+}
+.rows-head {
+  height: 28px;
+}
+.rows-head span:last-child {
+  text-align: right;
+}
+.row {
+  height: 42px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  font: 400 var(--fs-md) / 1.2 var(--f-ui);
+  color: var(--tx-2);
+  transition: background var(--t-fade) var(--ease);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
+}
+.rows.compact .row {
+  height: var(--row-h);
+  contain-intrinsic-size: auto var(--row-h);
+}
+.row:hover,
+.row:focus-visible {
+  background: var(--card);
+}
+.row.selected {
+  background: color-mix(in srgb, var(--vault) 10%, var(--card));
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+}
+.row.gone {
+  opacity: 0;
+}
+.row-mark {
+  display: grid;
+  place-items: center;
+  color: var(--vault);
+  --icon: 14px;
+}
+.row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.row-title {
+  font-weight: 500;
+  font-size: 13.5px;
+  color: var(--tx);
+}
+.row-pin {
+  color: var(--hue);
+  --icon: 13px;
+}
+.row-nb {
+  font-size: var(--fs-sm);
+}
+.row-progress {
+  display: flex;
+}
+.row-progress .ring {
+  --ring: 16px;
+}
+.row-when {
+  text-align: right;
+  font-size: var(--fs-sm);
+  color: var(--tx-3);
+  white-space: nowrap;
+}
+.row-actions {
+  display: flex;
+  gap: var(--s-1);
+  justify-content: flex-end;
+}
+
+/* ── several notes selected ────────────────────────────────────────────────── */
+.selbar {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 5;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 32px);
+  padding: 6px 8px 6px 16px;
+  border-radius: 15px;
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    var(--shadow-sheet);
+}
+.selbar b {
+  font: 600 var(--fs-md) / 1 var(--f-ui);
+  margin-right: var(--s-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.selbar .btn-quiet:hover:not(:disabled) {
+  background: var(--line);
+}
+.selbar .ib:hover:not(:disabled) {
+  background: var(--line);
+}
+
+/* ── nothing to show ───────────────────────────────────────────────────────── */
+.empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-5) var(--s-5) 12vh;
+  text-align: center;
+}
+.empty-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  display: grid;
+  place-items: center;
+  color: var(--vault);
+  margin-bottom: var(--s-3);
+  --icon: 26px;
+}
+.empty h2 {
+  font: 700 var(--fs-2xl) / 1.2 var(--f-display);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.empty p {
+  max-width: 380px;
+  font: 400 var(--fs-lg) / 1.5 var(--f-ui);
+  color: var(--tx-2);
+  margin-bottom: var(--s-4);
+}
