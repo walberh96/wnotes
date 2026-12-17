@@ -64,8 +64,9 @@ interface State {
   focus: boolean;
   save: SaveState;
   saveError: string | null;
-  /** Open notes another computer just changed: the editor takes their new text. */
-  remote: { ids: Id[]; at: number };
+  /** What another computer just changed: the open notes among them (the editor takes their new
+   *  text), and how many records in all. */
+  remote: { ids: Id[]; count: number; at: number };
 
   boot(): Promise<void>;
   refreshVaults(): Promise<void>;
@@ -189,7 +190,7 @@ const closed = {
   focus: false,
   save: "idle" as SaveState,
   saveError: null as string | null,
-  remote: { ids: [] as Id[], at: 0 },
+  remote: { ids: [] as Id[], count: 0, at: 0 },
 };
 
 const byId = <T extends { id: Id }>(list: T[]): Record<Id, T> => Object.fromEntries(list.map((x) => [x.id, x]));
@@ -269,7 +270,11 @@ export const useStore = create<State>((set, get) => {
       active: s.active && gone.has(s.active) ? (tabs[0] ?? null) : s.active,
       split: s.split && gone.has(s.split) ? null : s.split,
       selected: s.selected.filter((id) => !gone.has(id)),
-      remote: { ids: incoming.map((n) => n.id).filter((id) => id === s.active || id === s.split), at: Date.now() },
+      remote: {
+        ids: incoming.map((n) => n.id).filter((id) => id === s.active || id === s.split),
+        count: incoming.length + c.folders.length + c.purgedNotes.length + c.removedFolders.length,
+        at: Date.now(),
+      },
     });
   };
 
