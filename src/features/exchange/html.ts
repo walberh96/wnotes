@@ -79,11 +79,26 @@ function pointAtCopies(state: StateCore): void {
       if (copy !== null) token.attrSet(attr, linkPath(copy));
     }
   }
+  // a picture that is not one of the note's own files would be fetched from wherever it
+  // points when the page is opened: it is left out
+  for (const block of state.tokens) {
+    for (const token of block.children ?? []) {
+      if (token.type !== "image") continue;
+      const src = String(token.attrGet("src") ?? "");
+      // (a file the vault no longer has keeps its `wn-blob:` address, which no browser fetches)
+      if (!/^(attachments\/|wn-blob:|data:image\/(png|jpe?g|gif|webp);)/i.test(src)) token.attrSet("src", "");
+    }
+  }
 }
+
+/** Links an exported page may carry: the web, mail, a place in the page, a file beside it. */
+const SAFE_LINK = /^(https?:|mailto:|#|wn-blob:|[^:/?#]*(?:[/?#]|$))/i;
 
 // `html: false` is what keeps a note's own markup from running; markdown-it itself refuses
 // `javascript:`, `vbscript:`, `file:` and `data:` links
 const md = new MarkdownIt({ html: false, breaks: true });
+const refuses = md.validateLink.bind(md);
+md.validateLink = (url) => refuses(url) && SAFE_LINK.test(url.trim()) && !url.trim().startsWith("//");
 md.inline.ruler.before("link", "wn_link", noteLink);
 md.inline.ruler.push("wn_tag", tag);
 md.core.ruler.after("block", "wn_tasks_callouts", tasksAndCallouts);

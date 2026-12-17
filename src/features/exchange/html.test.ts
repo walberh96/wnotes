@@ -204,3 +204,30 @@ describe("toHtml with a note that tries to run something", () => {
     expect(doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")).toBe("script-src 'none'; object-src 'none'");
   });
 });
+
+describe("what an exported page reaches for", () => {
+  it("asks for no picture that is not one of the note's own files", () => {
+    const a = attachment(1, "chart.png");
+    const { html } = toHtml(
+      note("T", `![mine](wn-blob:${a.id}) ![theirs](https://evil.example/beacon.png) ![share](//evil.example/share/x.png)`),
+      [a],
+      { title: false },
+    );
+    expect(html).toContain('src="attachments/chart.png"');
+    expect(html).not.toContain("evil.example/beacon.png");
+    expect(html).not.toMatch(/src="[^"]*evil\.example/);
+  });
+
+  it("keeps links to the web, to mail and to files beside it, and no other scheme", () => {
+    const { html } = toHtml(
+      note("T", "[web](https://example.com/a) [mail](mailto:a@example.com) [near](other/page.html) [odd](ms-msdt:/id) [share](//evil.example/x)"),
+      [],
+      { title: false },
+    );
+    expect(html).toContain('href="https://example.com/a"');
+    expect(html).toContain('href="mailto:a@example.com"');
+    expect(html).toContain('href="other/page.html"');
+    expect(html).not.toContain('href="ms-msdt:');
+    expect(html).not.toContain('href="//evil.example');
+  });
+});
