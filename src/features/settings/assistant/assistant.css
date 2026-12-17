@@ -1,0 +1,111 @@
+/* The assistant: the promise first, then the model. */
+.ai-promise {
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--vault-soft);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  font: 400 var(--fs-md) / 1.55 var(--f-ui);
+  color: var(--tx-2);
+  --icon: 18px;
+}
+.ai-promise svg {
+  margin-top: 1px;
+  color: var(--vault);
+}
+.ai-promise strong {
+  color: var(--tx);
+  font-weight: 600;
+}
+.ai-quiet {
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx-3);
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+/* how to get a model running: two lines, not an error */
+.ai-how {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  font: 400 var(--fs-md) / 1.55 var(--f-ui);
+  color: var(--tx-2);
+}
+.ai-how strong {
+  color: var(--tx);
+  font-weight: 600;
+}
+.ai-how ol {
+  display: grid;
+  gap: 6px;
+  counter-reset: step;
+}
+.ai-how li {
+  counter-increment: step;
+  padding-left: var(--s-5);
+  position: relative;
+}
+.ai-how li::before {
+  content: counter(step) ".";
+  position: absolute;
+  left: 0;
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+}
+/* the model in force: opens the list of the server's models */
+.ai-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-width: 240px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px 0 var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx-3);
+  --icon: 15px;
+  transition: box-shadow var(--t-fade) var(--ease);
+}
+.ai-pick:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.ai-none {
+  font: 400 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx-3);
+}
+.ai-answer {
+  display: grid;
+  gap: 6px;
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--board);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.ai-answer b {
+  font: 500 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+}
+.ai-answer p {
+  min-height: 1.55em;
+  font: 400 var(--fs-md) / 1.55 var(--f-ui);
+  color: var(--tx-doc);
+}
+/* the answer is still coming */
+.ai-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--vault);
+  animation: pulse var(--t-blink) var(--ease) infinite;
+}
