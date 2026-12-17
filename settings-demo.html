@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-vault-hue="coral">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WNotes settings</title>
+    <!-- The page around the settings (src/features/settings/demo.tsx): a 1280 × 800 frame with a
+         stand-in for the window behind the sheet. The settings' own styles are beside their components. -->
+    <style>
+      .demo-frame { position: relative; width: 1280px; height: 800px; display: flex; flex-direction: column; background: var(--board); overflow: hidden; }
+      .demo-bar { height: var(--titlebar-h); flex: none; display: grid; place-items: center; background: var(--chrome); box-shadow: inset 0 -1px 0 var(--line); font: 500 12.5px / 1 var(--f-ui); color: var(--tx-2); }
+      .demo-board { flex: 1; min-height: 0; padding: var(--s-5) var(--s-6); display: grid; gap: var(--s-4); align-content: start; }
+      .demo-top { display: flex; align-items: center; gap: var(--s-3); }
+      .demo-top h1 { flex: 1; font: 700 26px / 1.2 var(--f-display); letter-spacing: -0.015em; }
+      .demo-state { font: 400 var(--fs-sm) / 1.5 var(--f-ui); color: var(--tx-3); }
+      .demo-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-4); }
+      .demo-card { padding: var(--s-4); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-card), inset 0 3px 0 var(--hue); display: grid; gap: var(--s-2); align-content: start; min-height: 132px; text-align: left; }
+      .demo-card[aria-pressed="true"] { box-shadow: var(--shadow-card), inset 0 3px 0 var(--hue), 0 0 0 2px var(--vault); }
+      .demo-card b { font: 700 var(--fs-xl) / 1.25 var(--f-display); }
+      .demo-card span { font: 400 var(--fs-md) / 1.5 var(--f-ui); color: var(--tx-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      /* the sheets keep to the frame when the browser's window is larger than it */
+      .dialog-scrim { right: auto; bottom: auto; width: 1280px; height: calc(800px - var(--titlebar-h)); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/features/settings/demo.tsx"></script>
+  </body>
+</html>
