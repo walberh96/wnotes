@@ -1,0 +1,119 @@
+/* What opens from the calendar's bar: the picker of months and years, the daily notes' setup. */
+
+/* ── months and years ──────────────────────────────────────────────────────── */
+.cal-picker {
+  width: 236px;
+  padding: var(--s-2);
+}
+.cal-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 6px;
+}
+.cal-picker-head b {
+  font: 650 var(--fs-lg) / 1 var(--f-display);
+  font-variant-numeric: tabular-nums;
+}
+.cal-picker-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.cal-picker-month {
+  position: relative;
+  height: 36px;
+  border-radius: var(--r-md);
+  text-align: center;
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx-2);
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+}
+.cal-picker-month:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+/* the month on screen */
+.cal-picker-month[aria-pressed="true"] {
+  background: var(--vault-soft);
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+  color: var(--tx);
+}
+/* today's month, as today is marked on the grid */
+.cal-picker-month[data-now]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--vault);
+}
+.cal-picker-month:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ── the daily notes' setup ────────────────────────────────────────────────── */
+.cal-setup {
+  width: 264px;
+  padding: 5px;
+}
+.cal-setup-in {
+  display: grid;
+}
+.cal-setup-in [role="radiogroup"] {
+  display: grid;
+}
+.cal-setup-in [role="radiogroup"] + [role="radiogroup"] {
+  margin-top: 5px;
+  padding-top: 5px;
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.cal-setup-in .eyebrow {
+  padding: 9px 10px 6px;
+}
+.cal-setup-hint {
+  padding: 2px 10px 8px;
+  font: 400 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+}
+.cal-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--row-h);
+  padding: 0 10px 0 calc(9px + var(--depth) * 14px);
+  border-radius: calc(var(--r-md) - 2px);
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+  --icon: 15px;
+}
+.cal-choice .clip {
+  flex: 1;
+  line-height: 1.3;
+}
+/* the choice of nothing: a dot with nothing in it */
+.cal-choice .dot[data-hollow] {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--tx-3);
+}
+.cal-choice small {
+  margin-left: 0.5em;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--tx-3);
+}
+.cal-choice svg {
+  color: var(--vault);
+}
+.cal-choice:hover,
+.cal-choice:focus-visible {
+  background: var(--raised);
+  outline: none;
+}
+.cal-choice:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+}

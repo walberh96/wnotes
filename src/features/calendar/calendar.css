@@ -1,0 +1,427 @@
+/* The calendar: its bar, the strip of months, the grid of days. */
+.cal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* how a task due reads: red once overdue and open, amber today, quiet when done */
+.cal [data-tone="overdue"] {
+  --tone: var(--bad);
+}
+.cal [data-tone="today"] {
+  --tone: var(--warn);
+}
+.cal [data-tone="upcoming"] {
+  --tone: var(--tx-2);
+}
+.cal [data-tone="done"] {
+  --tone: var(--tx-3);
+}
+
+/* ── the bar: the same measures as the board's ─────────────────────────────── */
+.cal-bar {
+  height: var(--bar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 22px;
+}
+.cal-bar-name {
+  min-width: 0;
+  /* the name is a button: its text, not its edge, lines up with the grid */
+  margin-left: -10px;
+}
+.cal-bar-space {
+  flex: 1;
+}
+.cal-bar-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.cal-title {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  font: 700 25px / 42px var(--f-display);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: background var(--t-fade) var(--ease);
+  --icon: 17px;
+}
+.cal-title > span {
+  display: inline-block;
+}
+.cal-title:hover,
+.cal-title[aria-expanded="true"] {
+  background: var(--card);
+}
+.cal-title-year {
+  font-weight: 500;
+  color: var(--tx-3);
+}
+.cal-title svg {
+  align-self: center;
+  margin-left: -2px;
+  color: var(--tx-3);
+  transition: transform var(--t-snap) var(--spring-snap);
+}
+.cal-title[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+/* the month before, today, the month after: one control */
+.cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.cal-nav .ib {
+  width: 30px;
+  height: 30px;
+  --icon: 16px;
+}
+/* the corners inside follow the control's own, two pixels in */
+.cal-nav .ib,
+.cal-nav .btn {
+  border-radius: calc(var(--r-md) - 2px);
+}
+
+.cal-streak {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: var(--s-2);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-2);
+  white-space: nowrap;
+  --icon: 15px;
+}
+.cal-streak svg {
+  color: var(--tx-3);
+}
+/* lit once today's note is written */
+.cal-streak[data-lit] svg {
+  color: var(--vault);
+}
+.cal-streak b {
+  display: inline-block;
+  font-weight: 600;
+  color: var(--tx);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── no daily note yet ─────────────────────────────────────────────────────── */
+.cal-empty {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: 0 22px var(--s-3);
+  padding: 10px 10px 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.cal-empty-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--r-md);
+  background: var(--vault-soft);
+  color: var(--vault);
+  display: grid;
+  place-items: center;
+}
+.cal-empty p {
+  flex: 1;
+  min-width: 0;
+  font: 400 var(--fs-lg) / 1.4 var(--f-ui);
+  color: var(--tx-2);
+}
+
+/* ── the month and the day beside it ───────────────────────────────────────── */
+.cal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--s-5);
+  padding: 0 22px 22px;
+}
+.cal-month {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cal-heads {
+  height: 28px;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: start;
+}
+.cal-heads span {
+  /* over the day's number */
+  padding: 4px 0 0 15px;
+}
+
+/* the strip of months: one in front, the others only while a page turns. It reaches into the
+   screen's margins, where a month on its way fades instead of being cut at the grid's edge */
+.cal-deck {
+  --edge-w: 22px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--edge-w));
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--ground) var(--edge-w), var(--ground) calc(100% - var(--edge-w)), transparent);
+  mask-image: linear-gradient(to right, transparent, var(--ground) var(--edge-w), var(--ground) calc(100% - var(--edge-w)), transparent);
+}
+.cal-sheet {
+  position: absolute;
+  inset: 0 var(--edge-w);
+  /* drawn once and then moved: its numbers do not shimmer as it slides */
+  will-change: transform;
+}
+
+/* ── the grid of days: hairlines between the weeks, never a box per day ────── */
+.cal-grid {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+}
+.cal-week {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.cal-cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  /* what a day shows depends on the room its cell has */
+  container-type: size;
+}
+
+/* the selected day: one highlight for the whole grid, which slides to the next day */
+.cal-sel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% / 7);
+  height: calc(100% / var(--rows));
+  transform: translate(calc(var(--col) * 100%), calc(var(--row) * 100%));
+  pointer-events: none;
+  transition: transform var(--t-snap) var(--spring-snap);
+}
+.cal-sel::before {
+  content: "";
+  position: absolute;
+  inset: 4px 3px 3px;
+  border-radius: var(--r-md);
+  background: var(--vault-soft);
+  box-shadow: inset 0 0 0 1.5px var(--vault);
+  animation: cal-sel-in var(--t-snap) var(--spring-snap);
+}
+@keyframes cal-sel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+/* for a person who asked for less motion it only fades in */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes cal-sel-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* ── a day ─────────────────────────────────────────────────────────────────── */
+.cal-day {
+  position: absolute;
+  inset: 4px 3px 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px 7px 6px;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  transition:
+    background var(--t-fade) var(--ease),
+    transform var(--t-snap) var(--spring-snap);
+  /* the ring stands clear of the highlight's own, inside the cell */
+  outline-offset: 1px;
+}
+/* a day gives a little under the finger */
+.cal-day:active {
+  transform: scale(0.97);
+  transition-duration: var(--t-fade), var(--t-press);
+}
+.cal-day:hover {
+  background: color-mix(in srgb, var(--raised) 60%, transparent);
+}
+/* the selected day already has the highlight under it */
+.cal-cell[aria-selected="true"] .cal-day:hover {
+  background: none;
+}
+.cal-top {
+  height: 24px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-num {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 var(--fs-md) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--tx-2);
+}
+/* today, in the vault's hue */
+.cal-day[data-today] .cal-num {
+  background: var(--vault);
+  color: var(--tx-on-hue);
+  font-weight: 700;
+}
+/* the day has its note: a mark in the note's hue */
+.cal-mark {
+  width: 14px;
+  height: 4px;
+  flex: none;
+  border-radius: var(--r-full);
+  background: var(--hue);
+}
+.cal-count {
+  min-width: 18px;
+  height: 18px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  display: grid;
+  place-items: center;
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+.cal-count[data-tone="done"] {
+  text-decoration: line-through;
+}
+/* what a day holds stands under its number's digits, not under the disc around them */
+.cal-words,
+.cal-chips {
+  margin-left: 4px;
+}
+.cal-words {
+  display: none;
+  flex: none;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 400 var(--fs-sm) / 1.35 var(--f-ui);
+  color: var(--tx-2);
+}
+.cal-chips {
+  display: none;
+  flex: none;
+  gap: 3px;
+  min-width: 0;
+}
+.cal-chip {
+  height: 18px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 var(--fs-xs) / 1 var(--f-ui);
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.cal-chip .dot {
+  width: 6px;
+  height: 6px;
+}
+.cal-chip .clip {
+  line-height: 18px;
+}
+.cal-chip[data-tone="done"] {
+  background: none;
+  text-decoration: line-through;
+}
+.cal-chip[data-tone="done"] .dot {
+  opacity: 0.5;
+}
+
+/* a neighbouring month's day: its number and its marks, quietly */
+.cal-day[data-outside] .cal-top {
+  opacity: 0.42;
+}
+.cal-day[data-outside] .cal-num {
+  color: var(--tx-3);
+}
+
+/* with room, the note's first words and the tasks by name; the count stays for what does not fit */
+@container (min-height: 88px) {
+  .cal-day:not([data-outside]) .cal-chips {
+    display: grid;
+  }
+  .cal-day:not([data-outside]) .cal-count:not([data-over]) {
+    display: none;
+  }
+  .cal-day:not([data-outside], [data-tasks]) .cal-words {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+  }
+  .cal-day[data-tasks="1"]:not([data-outside]) .cal-words {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+  }
+}
+@container (min-height: 108px) {
+  .cal-day:not([data-outside], [data-tasks]) .cal-words {
+    -webkit-line-clamp: 3;
+  }
+  .cal-day[data-tasks="1"]:not([data-outside]) .cal-words {
+    -webkit-line-clamp: 2;
+  }
+  .cal-day[data-tasks="2"]:not([data-outside]) .cal-words {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+  }
+}
+@container (min-height: 124px) {
+  .cal-day:not([data-outside], [data-tasks]) .cal-words {
+    -webkit-line-clamp: 4;
+  }
+  .cal-day[data-tasks="1"]:not([data-outside]) .cal-words {
+    -webkit-line-clamp: 3;
+  }
+  .cal-day[data-tasks="2"]:not([data-outside]) .cal-words {
+    -webkit-line-clamp: 2;
+  }
+}

@@ -1,0 +1,233 @@
+/* Beside the grid: the selected day. Its note is a card, as on the board; the rest are rows. */
+.cal-panel {
+  /* narrower in a small window, so the month keeps most of it */
+  width: clamp(280px, 28%, 340px);
+  flex: none;
+  /* room for the rows' hover and the focus ring, which a scrolling box would cut */
+  margin: 0 -10px -22px 0;
+  padding: 0 10px 22px;
+  overflow: hidden auto;
+}
+.cal-panel-in {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+
+/* ── the date, written out ─────────────────────────────────────────────────── */
+.cal-date {
+  /* level with the weekdays over the grid */
+  padding-top: 4px;
+}
+.cal-date .eyebrow {
+  display: flex;
+  gap: 0.7em;
+}
+.cal-date .eyebrow span + span::before {
+  content: "·";
+  margin-right: 0.7em;
+}
+.cal-date .eyebrow [data-today] {
+  color: var(--vault);
+}
+.cal-date .eyebrow [data-today]::before {
+  color: var(--tx-3);
+}
+.cal-date h2 {
+  margin-top: 10px;
+  font: 700 var(--fs-3xl) / 1.1 var(--f-display);
+  letter-spacing: -0.018em;
+}
+.cal-date h2 span {
+  font-weight: 500;
+  color: var(--tx-3);
+}
+
+/* ── the day's note ────────────────────────────────────────────────────────── */
+.cal-daily {
+  position: relative;
+  padding: 19px 16px 14px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  overflow: hidden;
+}
+/* the note's hue along its top edge, as a card on the board carries it */
+.cal-daily::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--hue);
+  opacity: 0.82;
+}
+.cal-daily-nb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 14px;
+  font: 600 var(--fs-xs) / 14px var(--f-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tx-2);
+}
+.cal-daily h3 {
+  margin-top: 11px;
+  font: 650 var(--fs-xl) / 1.25 var(--f-display);
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+.cal-daily p {
+  margin-top: 7px;
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 7;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cal-daily .untitled {
+  color: var(--tx-3);
+}
+.cal-daily footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin-top: 14px;
+}
+
+/* the day has none yet: an empty place, and the way to fill it */
+.cal-daily-none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: 16px;
+  background: none;
+  box-shadow: none;
+  border: 1px dashed var(--line-strong);
+}
+.cal-daily-none::before {
+  content: none;
+}
+.cal-daily-none p {
+  margin: 0;
+  color: var(--tx-3);
+}
+.cal-daily-from {
+  font: 400 var(--fs-sm) / 1.3 var(--f-ui);
+  color: var(--tx-3);
+}
+
+/* ── tasks due, notes written ──────────────────────────────────────────────── */
+.cal-part > .eyebrow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.cal-part > .eyebrow span + span {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.cal-tasks,
+.cal-notes {
+  display: grid;
+  gap: 2px;
+  /* a row's hover reaches past its text, which stays in line with the heading */
+  margin: var(--s-2) -8px 0;
+}
+.cal-task {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: start;
+  padding: 7px 8px 5px;
+  border-radius: var(--r-md);
+  transition: background var(--t-fade) var(--ease);
+}
+.cal-task:hover,
+.cal-task:focus-within {
+  background: color-mix(in srgb, var(--raised) 60%, transparent);
+}
+.cal-task .cal-box {
+  margin-top: 1px;
+}
+.cal-task-words {
+  font: 400 var(--fs-md) / 20px var(--f-ui);
+  overflow-wrap: anywhere;
+}
+/* done strikes the words through with a sweep, line by line */
+.cal-task-words > span {
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 58% / 0 1.5px;
+  transition:
+    background-size var(--t-snap) var(--ease),
+    color var(--t-snap) var(--ease);
+}
+.cal-task[data-state="done"] .cal-task-words > span {
+  background-size: 100% 1.5px;
+  color: var(--tx-3);
+}
+.cal-task-when {
+  font: 500 var(--fs-sm) / 20px var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--tone);
+  white-space: nowrap;
+}
+/* the note it is a line of, in that note's hue */
+.cal-task-note {
+  grid-column: 2 / -1;
+  justify-self: start;
+  max-width: 100%;
+  height: 22px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+}
+.cal-task-note .dot,
+.cal-note .dot,
+.cal-daily-nb .dot {
+  width: 7px;
+  height: 7px;
+}
+.cal-task-note .clip {
+  line-height: 22px;
+}
+.cal-task-note:hover {
+  color: var(--tx);
+  background: var(--raised);
+}
+
+.cal-note {
+  width: 100%;
+  height: var(--row-h);
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+  transition: background var(--t-fade) var(--ease);
+}
+.cal-note .clip {
+  flex: 1;
+  line-height: var(--row-h);
+}
+.cal-note:hover {
+  background: color-mix(in srgb, var(--raised) 60%, transparent);
+}
+.cal-note-when {
+  flex: none;
+  font: 400 var(--fs-sm) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--tx-3);
+}
