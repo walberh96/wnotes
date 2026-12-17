@@ -502,7 +502,9 @@ export const useStore = create<State>((set, get) => {
         get().openNote(existing.id);
         return existing.id;
       }
-      const template = s.settings.dailyTemplate ? s.notes[s.settings.dailyTemplate] : undefined;
+      // a template that was trashed, or is no longer one, is not used
+      const chosen = s.settings.dailyTemplate ? s.notes[s.settings.dailyTemplate] : undefined;
+      const template = chosen?.template && chosen.deleted === null ? chosen : undefined;
       const title = dayTitle(day);
       return get().createNote({
         title,
