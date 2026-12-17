@@ -30,6 +30,11 @@ export function dueReminders(tasks: NoteTask[], now: number, raised: ReadonlySet
   });
 }
 
+async function digest(text: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Raises the open vault's reminders while the app runs. What was raised is remembered on
  *  this computer, per vault, so a restart does not repeat it. */
 export function useReminders() {
@@ -45,13 +50,17 @@ export function useReminders() {
       }
     };
     const check = async () => {
-      const raised = read();
-      const due = dueReminders(allTasks(Object.values(useStore.getState().notes)), Date.now(), new Set(raised));
+      const raised = new Set(read());
+      // what is remembered is a digest: the storage outlives the vault's lock, and a task's
+      // words must not sit there in clear
+      const candidates = dueReminders(allTasks(Object.values(useStore.getState().notes)), Date.now(), new Set());
+      const marked = await Promise.all(candidates.map(async (r) => ({ ...r, mark: await digest(r.key) })));
+      const due = marked.filter((r) => !raised.has(r.mark));
       if (!due.length) return;
       const b = await backend();
       for (const r of due) await b.notify(r.title, r.body).catch(() => {});
       try {
-        localStorage.setItem(slot, JSON.stringify([...raised, ...due.map((r) => r.key)].slice(-500)));
+        localStorage.setItem(slot, JSON.stringify([...raised, ...due.map((r) => r.mark)].slice(-500)));
       } catch {
         // without storage a reminder may repeat after a restart; it is still raised
       }
