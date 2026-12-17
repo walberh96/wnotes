@@ -134,6 +134,8 @@
 /* ── text field ────────────────────────────────────────────────────────────── */
 .field {
   display: grid;
+  /* the column may be narrower than the input's own width: WebKit would otherwise hold it open */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
 }
