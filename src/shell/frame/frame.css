@@ -1,0 +1,387 @@
+/* The window's frame: title bar, dock, layout, and what lies over all of it. */
+.titlebar {
+  position: relative;
+  z-index: 100;
+  height: var(--titlebar-h);
+  flex: none;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+  border-bottom-color: color-mix(in srgb, var(--line) 55%, var(--chrome));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* macOS draws its own buttons at the left: the title keeps clear of them */
+.titlebar[data-platform="macos"] {
+  padding: 0 78px;
+}
+.titlebar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 50%;
+  font: 500 12.5px / 1 var(--f-ui);
+  color: var(--tx-2);
+  /* the bar under it is the drag region */
+  pointer-events: none;
+  --icon: 13px;
+}
+.titlebar-title svg {
+  color: var(--tx-3);
+}
+.winbtns {
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 100%;
+  display: flex;
+  --icon: 15px;
+}
+.winbtns button {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--tx-2);
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+}
+.winbtns button:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.winbtns .winbtn-close:hover {
+  background: var(--bad);
+  color: var(--tx-on-hue);
+}
+.winbtns button:focus-visible {
+  outline-offset: -3px;
+}
+/* a Linux desktop draws round buttons with air between them */
+.titlebar[data-platform="linux"] .winbtns {
+  right: 8px;
+  gap: 6px;
+  align-items: center;
+}
+.titlebar[data-platform="linux"] .winbtns button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--raised);
+  --icon: 13px;
+}
+.titlebar[data-platform="linux"] .winbtns button:hover {
+  background: var(--line-strong);
+}
+.titlebar[data-platform="linux"] .winbtns .winbtn-close:hover {
+  background: var(--bad);
+}
+
+.window {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.app {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── the unlock's flood ────────────────────────────────────────────────────── */
+.flood {
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  background: var(--hue);
+  pointer-events: none;
+}
+.flood-orb {
+  position: fixed;
+  z-index: 95;
+  width: var(--orb);
+  height: var(--orb);
+  pointer-events: none;
+}
+.flood-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--tx);
+  opacity: 0;
+  --icon: 40%;
+}
+.flood-icon svg {
+  stroke-width: 2px;
+}
+
+/* ── the workspace ─────────────────────────────────────────────────────────── */
+.workspace {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  background: var(--win);
+  transition: opacity var(--t-fade) var(--ease);
+}
+.workspace.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.shell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  transition: opacity var(--t-fade) var(--ease);
+}
+.workspace.focus .shell {
+  opacity: 0;
+}
+.main {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  background: var(--board);
+}
+.main-in {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 46%;
+  transition:
+    transform var(--t-soft) var(--spring-soft),
+    opacity var(--t-fade) var(--ease),
+    filter var(--t-fade) var(--ease);
+}
+/* a note is open: the board recedes behind it */
+.workspace.open .main-in {
+  transform: scale(0.96);
+  opacity: 0.4;
+  filter: blur(3px);
+}
+
+/* ── the dock ──────────────────────────────────────────────────────────────── */
+.dock {
+  width: var(--dock-w);
+  flex: none;
+  background: var(--chrome);
+  border-right: 1px solid color-mix(in srgb, var(--line) 55%, var(--chrome));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 0;
+  gap: var(--s-1);
+}
+.dock-vaults {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  max-height: 34%;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  padding: 5px 0 var(--s-4);
+  margin-bottom: 10px;
+  flex: none;
+  position: relative;
+}
+.dock-vaults::after {
+  content: "";
+  position: sticky;
+  bottom: calc(var(--s-4) * -1);
+  width: 36px;
+  height: 1px;
+  background: var(--line);
+  flex: none;
+  margin-top: var(--s-1);
+}
+.vorb {
+  --orb: 20px;
+  border-radius: 50%;
+  opacity: 0.7;
+  flex: none;
+  transition:
+    opacity var(--t-fade) var(--ease),
+    transform var(--t-snap) var(--spring-snap);
+}
+.vorb .orb {
+  box-shadow: none;
+}
+.vorb:hover {
+  opacity: 1;
+  transform: scale(1.14);
+}
+.vorb.on {
+  --orb: 34px;
+  opacity: 1;
+  transform: none;
+  box-shadow:
+    0 0 0 2.5px var(--chrome),
+    0 0 0 4px var(--hue);
+  cursor: default;
+}
+.vorb.on .orb {
+  box-shadow: var(--shadow-orb);
+}
+.vorb.landing {
+  visibility: hidden;
+}
+.dock-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-1);
+}
+.db {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--tx-3);
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+}
+.db:hover {
+  color: var(--tx);
+}
+.db:active {
+  transform: scale(0.92);
+}
+.db.on {
+  color: var(--tx);
+  background: var(--raised);
+}
+.db-marker {
+  position: absolute;
+  left: -12px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--vault);
+}
+.dock-space {
+  flex: 1;
+}
+
+/* ── a screen that is not built yet ────────────────────────────────────────── */
+.soon {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-5);
+  text-align: center;
+  color: var(--tx-2);
+}
+.soon-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  display: grid;
+  place-items: center;
+  color: var(--vault);
+  margin-bottom: var(--s-3);
+  --icon: 26px;
+}
+.soon h2 {
+  font: 700 var(--fs-2xl) / 1.2 var(--f-display);
+  color: var(--tx);
+}
+.soon p {
+  max-width: 360px;
+  font: 400 var(--fs-lg) / 1.5 var(--f-ui);
+}
+.soon-note {
+  font-size: var(--fs-md) !important;
+  color: var(--tx-3);
+  margin-bottom: var(--s-4);
+}
+
+/* ── a save that failed ────────────────────────────────────────────────────── */
+.savebar {
+  position: fixed;
+  left: 50%;
+  bottom: var(--s-4);
+  z-index: 70;
+  width: max-content;
+  max-width: min(760px, calc(100vw - 32px));
+  margin-left: 0;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 10px 10px 10px var(--s-4);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bad) 14%, var(--card));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bad) 50%, transparent),
+    var(--shadow-sheet);
+  color: var(--tx);
+  --icon: 18px;
+}
+.savebar > svg {
+  color: var(--bad);
+}
+.savebar p {
+  flex: 1;
+  min-width: 0;
+  font: 400 var(--fs-md) / 1.45 var(--f-ui);
+  overflow-wrap: anywhere;
+}
+.savebar b {
+  font-weight: 600;
+}
+
+/* ── what follows the pointer while dragging ───────────────────────────────── */
+.drag-root {
+  display: contents;
+}
+.drag-source {
+  opacity: 0.4;
+}
+.drag-chip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 96;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: max-content;
+  max-width: 260px;
+  height: 34px;
+  padding: 0 var(--s-3) 0 10px;
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1.5px var(--vault),
+    var(--shadow-lift);
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx);
+  --icon: 15px;
+}
+.drag-chip svg {
+  color: var(--vault);
+}
+
+.soon-line {
+  display: flex;
+  gap: var(--s-3);
+  --icon: 18px;
+}
+.soon-line svg {
+  color: var(--vault);
+  margin-top: 2px;
+}
