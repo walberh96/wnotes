@@ -11,7 +11,8 @@
     "dev:app": "tauri dev",
     "build:app": "tauri build",
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "selftest": "node scripts/selftest.mjs"
+    "selftest": "node scripts/selftest.mjs",
+    "e2e": "node e2e/smoke.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
