@@ -1,0 +1,199 @@
+/* The board: three columns of cards. A card lifts when it is dragged; the others make room. */
+.tk-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-3);
+  align-items: stretch;
+  /* its layers (a flying card, a sticking head) stay its own, whatever it is put in */
+  isolation: isolate;
+}
+
+/* ── a column: a well the cards lie in, all of it a place to drop ──────────── */
+.tk-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 var(--s-2) var(--s-2);
+  border-radius: var(--r-lg);
+  background: var(--win);
+  transition: background var(--t-fade) var(--ease);
+}
+/* its edge, drawn over its sticking head; it lights up under a dragged card */
+.tk-col::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  pointer-events: none;
+  transition: box-shadow var(--t-fade) var(--ease);
+}
+.tk-col.over {
+  background: color-mix(in srgb, var(--vault) 4%, var(--win));
+}
+.tk-col.over::after {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--vault) 45%, transparent);
+}
+.tk-col-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 44px;
+  flex: none;
+  padding: 0 var(--s-2);
+  color: var(--tx-3);
+  --icon: 15px;
+}
+.tk-col[data-state="doing"] .tk-col-head > svg {
+  color: var(--vault);
+}
+.tk-col-head h2 {
+  font: 600 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx);
+}
+.tk-col-head .tk-count {
+  min-width: 22px;
+  padding: 4px 7px;
+  border-radius: var(--r-full);
+  background: var(--card);
+  color: var(--tx-2);
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+}
+.tk-col-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+/* an empty column: a quiet place to drop */
+.tk-col-none {
+  margin: 0;
+  padding: var(--s-5) var(--s-3);
+  border-radius: var(--r-md);
+  outline: 1.5px dashed var(--line);
+  outline-offset: -1.5px;
+  text-align: center;
+  font: 500 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+  transition:
+    outline-color var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+}
+.tk-board.dragging .tk-col-none {
+  outline-color: var(--line-strong);
+  color: var(--tx-2);
+}
+
+/* ── a card ────────────────────────────────────────────────────────────────── */
+.tk-slot {
+  border-radius: var(--r-md);
+  touch-action: none;
+}
+.tk-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-2) 10px;
+  align-items: start;
+  padding: 11px 12px 10px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    var(--shadow-card);
+  font: 500 var(--fs-md) / 20px var(--f-ui);
+  color: var(--tx);
+  cursor: grab;
+  transition:
+    background var(--t-fade) var(--ease),
+    box-shadow var(--t-fade) var(--ease);
+}
+.tk-card:hover {
+  background: color-mix(in srgb, var(--raised) 45%, var(--card));
+  box-shadow:
+    inset 0 0 0 1px var(--hue-line),
+    var(--shadow-card);
+}
+/* the card last touched: on its way to another column it flies over the other cards, and under
+   the columns' heads, as every card does when the board is scrolled */
+.tk-card[data-lead] {
+  z-index: 4;
+}
+.tk-card > .tk-box {
+  margin-top: 1px;
+}
+.tk-card-foot {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--s-2);
+  min-width: 0;
+}
+.tk-card-foot > .tk-note {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+/* the task it is a part of */
+.tk-card-parent {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 400 var(--fs-sm) / 1.2 var(--f-ui);
+  color: var(--tx-3);
+  --icon: 12px;
+}
+
+/* where the dragged card would land */
+.tk-ghost {
+  background: color-mix(in srgb, var(--hue) 6%, transparent);
+  box-shadow: none;
+  outline: 1.5px dashed var(--hue-line);
+  outline-offset: -1.5px;
+}
+.tk-ghost > * {
+  visibility: hidden;
+}
+
+/* in the air: lifted off the board, a degree and a half of tilt */
+.tk-lifted {
+  cursor: grabbing;
+  transform: rotate(1.6deg) scale(1.03);
+  box-shadow:
+    inset 0 0 0 1px var(--hue-line),
+    var(--shadow-lift);
+  animation: tk-lift var(--t-snap) var(--spring-snap);
+  transition:
+    transform var(--t-snap) var(--spring-snap),
+    box-shadow var(--t-snap) var(--ease);
+}
+@keyframes tk-lift {
+  from {
+    transform: none;
+    box-shadow:
+      inset 0 0 0 1px var(--edge),
+      var(--shadow-card);
+  }
+}
+/* dropped: it sets down as it glides to its place */
+.tk-landing .tk-lifted {
+  transform: none;
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    var(--shadow-card);
+}
+
+/* on the screen the board fills the window and a column's head stays in sight */
+.tk-scroll .tk-col-head {
+  position: sticky;
+  /* a sticking box stops at the scroller's padding: it goes up over it */
+  top: calc(var(--tk-pad-top, 0px) * -1);
+  z-index: 5;
+  margin: 0 calc(var(--s-2) * -1);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: inherit;
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-vault-hue="coral">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WNotes tasks</title>
+    <!-- The page around the Tasks screen (src/features/tasks/demo.tsx): a 1280 × 800 frame, as the
+         shell's main area would hold it. The screen's own styles are beside its components. -->
+    <style>
+      .demo-frame { position: relative; width: 1280px; height: 800px; background: var(--board); overflow: hidden; }
+      .demo-sheet { position: absolute; inset: 40px 200px; padding: 28px 32px; overflow: auto; background: var(--card); border-radius: var(--r-xl); box-shadow: var(--shadow-sheet); }
+      .demo-sheet h1 { margin-bottom: var(--s-4); font: 700 var(--fs-3xl) / 1.12 var(--f-display); letter-spacing: -0.018em; }
+      .demo-opened { position: fixed; left: 50%; bottom: 18px; z-index: 70; translate: -50% 0; display: flex; align-items: center; gap: var(--s-3); padding: 6px 8px 6px 14px; border-radius: 13px; background: var(--raised); box-shadow: var(--shadow-menu); }
+      .demo-opened b { font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/features/tasks/demo.tsx"></script>
+  </body>
+</html>
