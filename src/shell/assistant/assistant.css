@@ -1,0 +1,145 @@
+/* The assistant's panel, at the window's right edge. */
+.assistant {
+  position: absolute;
+  top: var(--s-3);
+  right: var(--s-3);
+  bottom: var(--s-3);
+  z-index: 35;
+  width: min(372px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-xl);
+  background: var(--card);
+  box-shadow: var(--shadow-float);
+  overflow: hidden auto;
+}
+.assistant header {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--vault);
+}
+.assistant h3 {
+  flex: 1;
+  font: 700 var(--fs-xl) / 1.2 var(--f-display);
+  color: var(--tx);
+}
+.assistant-private {
+  display: flex;
+  gap: var(--s-2);
+  font: 400 var(--fs-sm) / 1.45 var(--f-ui);
+  color: var(--tx-3);
+  --icon: 14px;
+}
+.assistant-private svg {
+  margin-top: 1px;
+  color: var(--ok);
+}
+.assistant-setup {
+  display: grid;
+  gap: 6px;
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+  font: 400 var(--fs-md) / 1.45 var(--f-ui);
+  color: var(--tx-2);
+}
+.assistant-setup b {
+  color: var(--tx);
+  font-weight: 600;
+}
+.assistant-setup .btn {
+  justify-self: start;
+  margin-top: 4px;
+}
+.assistant-ask {
+  display: grid;
+  gap: var(--s-2);
+  justify-items: start;
+}
+.assistant-box {
+  position: relative;
+  width: 100%;
+  border-radius: var(--r-md);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--t-fade) var(--ease);
+}
+.assistant-box:focus-within {
+  box-shadow:
+    inset 0 0 0 1.5px var(--vault),
+    0 0 0 4px var(--vault-soft);
+}
+.assistant-box textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 44px 10px var(--s-3);
+  border: 0;
+  background: none;
+  resize: none;
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx);
+}
+.assistant-box textarea:focus-visible {
+  outline: none;
+}
+.assistant-box textarea::placeholder {
+  color: var(--tx-3);
+}
+.assistant-send {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--vault);
+  color: var(--tx-on-hue);
+  display: grid;
+  place-items: center;
+  --icon: 15px;
+}
+.assistant-send:disabled {
+  opacity: 0.4;
+}
+.assistant-answer {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+  padding-top: var(--s-3);
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.assistant-from {
+  font: 400 var(--fs-sm) / 1.5 var(--f-ui);
+  color: var(--tx-3);
+  overflow-wrap: anywhere;
+}
+.assistant-text {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 var(--fs-lg) / 1.6 var(--f-ui);
+  color: var(--tx-doc);
+}
+.assistant-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: var(--vault);
+  animation: blink var(--t-blink) steps(1) infinite;
+}
+.assistant-error {
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--bad);
+}
+.assistant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
