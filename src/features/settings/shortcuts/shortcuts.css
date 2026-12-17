@@ -1,0 +1,249 @@
+/* Shortcuts: key caps, the rows that record them, and the sheet that lists them. */
+
+/* ── key caps ──────────────────────────────────────────────────────────────── */
+.set-caps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.set-cap {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  /* a key: a lit top edge, a darker foot */
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    inset 0 1px 0 var(--edge-strong),
+    0 1.5px 0 var(--win);
+  font: 500 var(--fs-xs) / 1 var(--f-mono);
+  color: var(--tx);
+  white-space: nowrap;
+}
+.set-cap-glyph {
+  font: 500 var(--fs-md) / 1 var(--f-ui);
+}
+
+/* ── the rows of the section ───────────────────────────────────────────────── */
+.kc-top {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding-bottom: 2px;
+}
+.kc-top .set-text {
+  flex: 1;
+  max-width: none;
+}
+.kc-list {
+  display: grid;
+  /* names are longer here than a setting's: the same two columns, cut further right */
+  --set-label: 300px;
+}
+.kc-row {
+  padding: 7px 0;
+}
+.kc-name {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  color: var(--tx-3);
+  --icon: 16px;
+}
+.kc-name > svg {
+  margin-top: 9px;
+}
+.kc-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 36px;
+}
+/* the shortcut itself: a field of key caps that takes the next press */
+.kc-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 96px;
+  height: 36px;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition:
+    box-shadow var(--t-fade) var(--ease),
+    background var(--t-fade) var(--ease);
+}
+.kc-keys:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--win);
+}
+.kc-keys[data-recording] {
+  background: var(--vault-soft);
+  box-shadow:
+    inset 0 0 0 1.5px var(--vault),
+    0 0 0 4px var(--vault-soft);
+  outline: none;
+}
+.kc-none,
+.kc-wait {
+  padding: 0 4px;
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+}
+.kc-wait {
+  color: var(--tx);
+  animation: pulse calc(var(--t-blink) * 1.4) var(--ease) infinite;
+}
+.kc-how {
+  overflow: hidden;
+  font: 400 var(--fs-sm) / 1.5 var(--f-ui);
+  color: var(--tx-3);
+}
+.kc-how.bad {
+  color: var(--warn);
+}
+.kc-ask {
+  overflow: hidden;
+  justify-self: stretch;
+}
+.kc-ask p {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: 2px 0 var(--s-2);
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx-2);
+}
+.kc-ask b {
+  color: var(--tx);
+  font-weight: 600;
+}
+.kc-ask .set-buttons {
+  padding-bottom: var(--s-2);
+}
+
+/* ── the sheet that lists them all ─────────────────────────────────────────── */
+.ks-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 100%);
+  /* one height whatever is typed: the list filters inside it, the sheet does not jump */
+  height: min(600px, 100%);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--card) 86%, var(--raised));
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+.ks-sheet:focus-visible {
+  outline: none;
+}
+.ks-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: 18px 18px 14px var(--s-5);
+  box-shadow: inset 0 -1px 0 var(--line);
+  flex: none;
+}
+.ks-head h2 {
+  font: 700 var(--fs-xl) / 1.2 var(--f-display);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.ks-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 36px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--win);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--tx-3);
+  cursor: text;
+  --icon: 16px;
+  transition: box-shadow var(--t-fade) var(--ease);
+}
+.ks-search:focus-within {
+  box-shadow:
+    inset 0 0 0 1.5px var(--vault),
+    0 0 0 4px var(--vault-soft);
+}
+.ks-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  font: 400 var(--fs-md) / 1 var(--f-ui);
+  color: var(--tx);
+  caret-color: var(--vault);
+}
+.ks-search input:focus-visible {
+  outline: none;
+}
+.ks-search input::placeholder {
+  color: var(--tx-3);
+}
+.ks-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: var(--s-5);
+}
+.ks-cols {
+  columns: 3 260px;
+  column-gap: 28px;
+}
+.ks-group {
+  break-inside: avoid;
+  padding-bottom: var(--s-5);
+}
+.ks-group ul {
+  display: grid;
+  padding-top: var(--s-2);
+}
+.ks-group li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 34px;
+  padding: 4px 0;
+  font: 400 var(--fs-md) / 1.3 var(--f-ui);
+  color: var(--tx-2);
+}
+.ks-group li + li {
+  box-shadow: 0 -1px 0 var(--edge);
+}
+.ks-group li > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.ks-group li i {
+  font: 400 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+}
+.ks-none {
+  padding: var(--s-6) 0;
+  text-align: center;
+  font: 400 var(--fs-md) / 1.5 var(--f-ui);
+  color: var(--tx-3);
+}
+.ks-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-5);
+  box-shadow: inset 0 1px 0 var(--line);
+  font: 400 var(--fs-sm) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+  flex: none;
+}
+.ks-foot .set-cap {
+  margin-right: 4px;
+}
