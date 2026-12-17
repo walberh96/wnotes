@@ -313,6 +313,7 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
   let open: Stored | null = null;
   let settings: AppSettings = copy(DEFAULT_APP_SETTINGS);
   let failed = 0;
+  let revision = 0;
   const changed = new Set<(c: Changes) => void>();
   const captured = new Set<(text: string) => void>();
 
@@ -326,6 +327,7 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
     entry: copy(v.entry),
     state: state(v),
     recoveryKey,
+    warnings: [],
   });
   const need = (): Stored => {
     if (!open) throw fail("not-open", "No vault is open.");
@@ -470,6 +472,7 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
     async putNotes(notes) {
       const v = need();
       await wait();
+      const revs: Record<Id, string> = {};
       for (const n of notes) {
         const before = v.notes.get(n.id);
         if (before && (before.body !== n.body || before.title !== n.title)) {
@@ -480,8 +483,12 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
             v.history.set(n.id, list);
           }
         }
-        v.notes.set(n.id, copy(n));
+        revision += 1;
+        const saved = { ...copy(n), rev: `${revision}-sample` };
+        v.notes.set(n.id, saved);
+        revs[n.id] = saved.rev;
       }
+      return { revs, conflicts: [] };
     },
 
     async putFolders(folders) {
@@ -649,6 +656,10 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
       captured.add(listener);
       return () => captured.delete(listener);
     },
+    onClosed: () => () => {},
+    onDescribed: () => () => {},
+    onQuitRequested: () => () => {},
+    async quit() {},
 
     remote(changes) {
       const full: Changes = {
@@ -658,6 +669,7 @@ export function memory(options: MemoryOptions = {}): Backend & { remote(changes:
         settings: null,
         purgedNotes: [],
         removedFolders: [],
+        warnings: [],
         ...copy(changes),
       };
       if (open) {

@@ -103,8 +103,16 @@ export const tauri: Backend = {
   notify: (title, body) => call("notify", { title, body }),
   openExternal: (url) => call("open_external", { url }),
   setContentProtected: (on) => call("set_content_protected", { on }),
+  // The answer to `onQuitRequested`, once what was pending is written: the app exits.
+  quit: () => call("quit"),
 
   // ── from the core ────────────────────────────────────────────────────────
   onChanged: (listener) => subscribe("vault-changed", listener),
   onCapture: (listener) => subscribe("capture", listener),
+  // The core closed the open vault (its password or protection changed elsewhere): why, for the person.
+  onClosed: (listener) => subscribe("vault-closed", listener),
+  // Another computer renamed or recolored the open vault: its entry as it now is.
+  onDescribed: (listener) => subscribe("vault-described", listener),
+  // The person asked to quit: write what is pending, then call `quit`.
+  onQuitRequested: (listener) => subscribe("quit-requested", listener),
 };

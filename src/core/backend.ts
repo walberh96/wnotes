@@ -11,6 +11,7 @@ import type {
   ImportSource,
   Note,
   Opened,
+  Saved,
   Update,
   VaultEntry,
   VaultSettings,
@@ -65,7 +66,8 @@ export interface Backend {
   deleteVault(id: Id): Promise<void>;
 
   // ── records of the open vault ────────────────────────────────────────────
-  putNotes(notes: Note[]): Promise<void>;
+  /** Each note's `rev` is the revision it was edited from. */
+  putNotes(notes: Note[]): Promise<Saved>;
   putFolders(folders: Folder[]): Promise<void>;
   removeFolders(ids: Id[]): Promise<void>;
   /** Gone for good, history included. */
@@ -129,6 +131,16 @@ export interface Backend {
   onChanged(listener: (changes: Changes) => void): () => void;
   /** Text typed in the quick-capture window. */
   onCapture(listener: (text: string) => void): () => void;
+  /** The core closed the vault (its password or protection changed on another computer): the
+   *  reason, to show. */
+  onClosed(listener: (reason: string) => void): () => void;
+  /** The open vault's name, color or icon changed on another computer. */
+  onDescribed(listener: (entry: VaultEntry) => void): () => void;
+  /** The person asked to quit: write what is pending, then call `quit`. Unanswered, the app
+   *  quits by itself after three seconds. */
+  onQuitRequested(listener: () => void): () => void;
+  /** The answer to `onQuitRequested`: the app closes the vault and exits. */
+  quit(): Promise<void>;
 }
 
 let instance: Backend | null = null;

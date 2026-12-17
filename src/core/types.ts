@@ -27,6 +27,10 @@ export interface Note {
   updated: number;
   /** When it went to the trash; `null` while it is alive. */
   deleted: number | null;
+  /** The revision the core holds for it. A save sends it back as the revision the edit was made
+   *  from, so the core can tell an edit that did not see another computer's. Absent on a note
+   *  that was never saved. */
+  rev?: string;
 }
 
 export interface Folder {
@@ -107,6 +111,9 @@ export interface Opened {
   state: VaultState;
   /** Set when the vault just got a new recovery key: shown once, never stored by the UI. */
   recoveryKey: string | null;
+  /** What the person must be told about what was found on disk (a log that was cut back or is
+   *  gone). The vault is open on what is there. */
+  warnings: string[];
 }
 
 /** One kept revision of a note. */
@@ -130,6 +137,15 @@ export interface Changes {
   /** Notes gone for good. */
   purgedNotes: Id[];
   removedFolders: Id[];
+  /** As `Opened.warnings`, for what was found while the vault was open. */
+  warnings: string[];
+}
+
+/** What a save answers: the revision each note now stands at, and the `(conflict)` copies it
+ *  made of revisions the edits had not seen. */
+export interface Saved {
+  revs: Record<Id, string>;
+  conflicts: Note[];
 }
 
 /** What belongs to this computer and not to a vault. */
