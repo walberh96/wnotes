@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" data-vault-hue="coral">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WNotes map</title>
+    <!-- The page around the map (src/features/map/demo.tsx). The map's own styles are src/features/map/map.css. -->
+    <style>
+      #root { display: grid; place-items: center; }
+      .demo-frame { position: relative; width: 1280px; height: 800px; border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sheet); }
+      .demo-strip { width: 292px; padding: var(--s-4); border-radius: var(--r-xl); background: var(--card); box-shadow: var(--shadow-sheet); display: grid; gap: var(--s-3); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/features/map/demo.tsx"></script>
+  </body>
+</html>
