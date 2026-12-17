@@ -1,0 +1,11 @@
+/* a task's words: done strikes them through with a sweep, line by line */
+.tk-words > span {
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 58% / 0 1.5px;
+  transition:
+    background-size var(--t-snap) var(--ease),
+    color var(--t-snap) var(--ease);
+}
+[data-state="done"] > .tk-words > span {
+  background-size: 100% 1.5px;
+  color: var(--tx-3);
+}

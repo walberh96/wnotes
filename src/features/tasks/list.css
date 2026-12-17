@@ -27,7 +27,7 @@
 .tk-list > .tk-row[data-lead]:focus-within {
   background: var(--card);
 }
-.tk-row > .tk-box {
+.tk-row > .task-box {
   margin-top: 2px;
 }
 /* long words wrap; nothing is cut */

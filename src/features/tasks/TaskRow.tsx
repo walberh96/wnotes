@@ -2,11 +2,12 @@ import { motion } from "motion/react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { TaskState } from "../../core/markdown";
 import { spring } from "../../ui/motion";
-import { CheckBox } from "./CheckBox";
+import { TaskBox } from "../../ui/TaskBox";
 import { DueChip } from "./DueChip";
 import type { Entry } from "./model";
 import { NoteLink } from "./NoteLink";
 import { stateMenu } from "./stateMenu";
+import "./words.css";
 import "./list.css";
 
 interface Props {
@@ -51,7 +52,7 @@ export function TaskRow({ entry, now, depth = 0, noteLink, grip, lead, carried, 
       }}
     >
       {grip}
-      <CheckBox state={state} label={text} onChange={(next) => onState(entry, next)} onMenu={(at) => stateMenu(at, entry, onState)} />
+      <TaskBox state={state} label={text} onChange={(next) => onState(entry, next)} onMenu={(at) => stateMenu(at, entry, onState)} />
       <span className="tk-words">
         <span>{text}</span>
       </span>

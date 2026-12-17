@@ -4,11 +4,12 @@ import { motion } from "motion/react";
 import type { KeyboardEvent } from "react";
 import type { TaskState } from "../../core/markdown";
 import { spring } from "../../ui/motion";
-import { CheckBox } from "./CheckBox";
+import { TaskBox } from "../../ui/TaskBox";
 import { DueChip } from "./DueChip";
 import { STATE_LABEL, type Entry } from "./model";
 import { NoteLink } from "./NoteLink";
 import { stateMenu } from "./stateMenu";
+import "./words.css";
 import "./board.css";
 
 export interface CardProps {
@@ -24,7 +25,7 @@ export function CardFace({ entry, now, noteLink, onState }: CardProps) {
   const { text, state } = entry.task;
   return (
     <>
-      <CheckBox state={state} label={text} onChange={(next) => onState(entry, next)} onMenu={(at) => stateMenu(at, entry, onState)} />
+      <TaskBox state={state} label={text} onChange={(next) => onState(entry, next)} onMenu={(at) => stateMenu(at, entry, onState)} />
       <span className="tk-words">
         <span>{text}</span>
       </span>

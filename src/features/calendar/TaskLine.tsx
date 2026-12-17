@@ -1,6 +1,6 @@
 import type { TaskState } from "../../core/markdown";
 import { useStore } from "../../core/store";
-import { CheckBox } from "./CheckBox";
+import { TaskBox } from "../../ui/TaskBox";
 import { toneOf, type DayTask } from "./holds";
 import "./panel.css";
 
@@ -14,7 +14,7 @@ export function TaskLine({ item, now }: { item: DayTask; now: number }) {
   const set = (state: TaskState) => useStore.getState().setTask(note.id, task.line, state);
   return (
     <li className="cal-task" data-hue={hue ?? "none"} data-state={task.state} data-tone={tone}>
-      <CheckBox state={task.state} label={task.text} onChange={set} />
+      <TaskBox state={task.state} label={task.text} onChange={set} />
       <span className="cal-task-words">
         <span>{task.text}</span>
       </span>

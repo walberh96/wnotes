@@ -151,7 +151,7 @@
 .cal-task:focus-within {
   background: color-mix(in srgb, var(--raised) 60%, transparent);
 }
-.cal-task .cal-box {
+.cal-task .task-box {
   margin-top: 1px;
 }
 .cal-task-words {

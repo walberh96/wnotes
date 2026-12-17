@@ -1,5 +1,6 @@
-/* A task's box: it presses in, springs back filled with its notebook's hue, and the check draws. */
-.tk-box {
+/* A task's box, the same wherever a task can be ticked: it presses in, springs back filled with
+   its notebook's hue, and the check draws. */
+.task-box {
   position: relative;
   width: 18px;
   height: 18px;
@@ -11,22 +12,22 @@
     box-shadow var(--t-fade) var(--ease);
 }
 /* a larger target than the box itself */
-.tk-box::before {
+.task-box::before {
   content: "";
   position: absolute;
   inset: -7px;
 }
-.tk-box:hover,
-.tk-box[data-state="doing"] {
+.task-box:hover,
+.task-box[data-state="doing"] {
   box-shadow: inset 0 0 0 1.75px var(--hue);
 }
-.tk-box:active {
+.task-box:active {
   transform: scale(0.82);
   transition-duration: var(--t-press);
 }
 
 /* the fill grows from the middle, a beat after the press */
-.tk-box > svg {
+.task-box > svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -46,7 +47,7 @@
     transform var(--t-fade) var(--ease),
     stroke-dashoffset var(--t-fade) var(--ease);
 }
-.tk-box[data-state="done"] > svg {
+.task-box[data-state="done"] > svg {
   transform: scale(1);
   stroke-dashoffset: 0;
   transition:
@@ -55,7 +56,7 @@
 }
 
 /* doing: the hue's ring and a bar */
-.tk-box::after {
+.task-box::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -68,13 +69,13 @@
   transform: scaleX(0);
   transition: transform var(--t-snap) var(--spring-snap);
 }
-.tk-box[data-state="doing"]::after {
+.task-box[data-state="doing"]::after {
   transform: scaleX(1);
 }
 
 /* six sparks in the hue, thrown as the box fills; gone before the row moves (--t-snap), since
    an element that changes place would start them again */
-.tk-sparks {
+.task-sparks {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -84,9 +85,9 @@
   border-radius: 50%;
   color: var(--hue);
   pointer-events: none;
-  animation: tk-sparks calc(var(--t-snap) * 0.75) var(--ease) calc(var(--t-press) * 0.4) both;
+  animation: task-sparks calc(var(--t-snap) * 0.75) var(--ease) calc(var(--t-press) * 0.4) both;
 }
-@keyframes tk-sparks {
+@keyframes task-sparks {
   from {
     opacity: 1;
     box-shadow:
@@ -110,16 +111,4 @@
       -5px -17px 0 -1px currentColor,
       12px -12px 0 -1px currentColor;
   }
-}
-
-/* a task's words: done strikes them through with a sweep, line by line */
-.tk-words > span {
-  background: linear-gradient(currentColor, currentColor) no-repeat 0 58% / 0 1.5px;
-  transition:
-    background-size var(--t-snap) var(--ease),
-    color var(--t-snap) var(--ease);
-}
-[data-state="done"] > .tk-words > span {
-  background-size: 100% 1.5px;
-  color: var(--tx-3);
 }

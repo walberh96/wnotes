@@ -120,7 +120,7 @@
 .tk-card[data-lead] {
   z-index: 4;
 }
-.tk-card > .tk-box {
+.tk-card > .task-box {
   margin-top: 1px;
 }
 .tk-card-foot {
