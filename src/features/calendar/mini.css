@@ -1,0 +1,91 @@
+/* The side panel's month: seven columns of 28px in about 232px. */
+.cal-mini {
+  width: 232px;
+  padding: var(--s-2) var(--s-3) var(--s-3);
+  overflow: hidden;
+}
+.cal-mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding-left: 7px;
+}
+.cal-mini-bar b {
+  flex: 1;
+  min-width: 0;
+  font: 650 var(--fs-md) / 1 var(--f-display);
+  white-space: nowrap;
+}
+.cal-mini-bar b span {
+  font-weight: 500;
+  color: var(--tx-3);
+}
+.cal-mini-heads,
+.cal-mini-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  justify-items: center;
+}
+.cal-mini-heads {
+  height: 22px;
+  align-items: center;
+  font: 600 var(--fs-xs) / 1 var(--f-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--tx-3);
+}
+.cal-mini-grid {
+  display: grid;
+  gap: 1px;
+}
+.cal-mini-day {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--tx-2);
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+}
+.cal-mini-day:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.cal-mini-day:active {
+  transform: scale(0.9);
+}
+.cal-mini-day:focus-visible {
+  outline-offset: 0;
+}
+.cal-mini-day[data-outside] {
+  color: var(--tx-3);
+  opacity: 0.5;
+}
+/* today, in the vault's hue */
+.cal-mini-day[data-today] {
+  background: var(--vault);
+  color: var(--tx-on-hue);
+  font-weight: 700;
+}
+/* the day has its note: a dot in the note's hue */
+.cal-mini-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--hue);
+}
+/* on today's own disc the dot could not be told from it */
+.cal-mini-day[data-today] .cal-mini-dot {
+  background: var(--tx-on-hue);
+}
