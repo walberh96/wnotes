@@ -1,20 +1,48 @@
 # CLAUDE.md — WNotes
 
-Encrypted notes and task lists kept in local vaults: no account, no cloud. Tauri v2, with a Rust
-core (`src-tauri/`) that owns the password, the key and the disk, and a React UI (`src/`) that
-only draws. The README is the map.
+Notes, tasks and attachments in encrypted vaults on the person's own computers: no account, no
+server. Tauri v2, with a Rust core (`src-tauri/`) that owns the password, the keys and the
+disk, and a React UI (`src/`) that only draws. The README says what the app does;
+`docs/architecture.md` is the map of how it is built and how a vault is kept on disk.
 
-- **Commands:** `dev up wnotes` opens the app in a dev window (`pnpm dev:app`). `pnpm test`
-  (the UI's tests, Vitest), `pnpm test:core` (the Rust core's tests), `pnpm build` (type-check
-  and bundle the UI), `pnpm build:app` (the installer).
-- **The boundary:** the key never crosses into the WebView. The UI gets decrypted data through
-  the commands in `src-tauri/src/commands.rs` and nothing else; no command returns a key or a
-  salt.
-- **The contract** between the core and the UI is `src-tauri/src/model.rs`, mirrored by hand in
-  `src/vault/types.ts`. Change both together.
-- **Colors live only in `src/ui/tokens.css`.** No component writes a hex value.
-- **Never discard the user's work without saying so** (the design's one rule about errors): a
-  failed save stays on screen until it is resolved.
+- **Commands:** `dev up wnotes` opens the app in a dev window (`pnpm dev:app`). `pnpm dev` is
+  the UI alone in a browser, on `src/core/memory.ts`, a stand-in for the core with sample
+  vaults (password `open sesame`). `pnpm test` (the UI), `pnpm test:core` (the core),
+  `pnpm e2e` (the built UI walked in Chromium and WebKit), `pnpm selftest` (the real core
+  driven from inside the app's window; it opens the window for a few seconds), `pnpm build`
+  (type-check and bundle), `pnpm build:app` (this system's installer).
+- **A second dev server** of this project needs `--bypass-lock` (Vite refuses it otherwise).
+- **The boundary:** a key never crosses into the WebView. The UI talks to the core only through
+  `Backend` (`src/core/backend.ts`); no command returns a key or a salt; a path from the page
+  is taken only when the person picked it in the core's own dialog; every command is a
+  permission (`src-tauri/build.rs`, `src-tauri/capabilities/`), and `tests/surface.rs` fails
+  when the command list, the permissions and `src/core/tauri.ts` disagree.
+- **The contract** is `src/core/types.ts` and `src/core/backend.ts` on one side,
+  `src-tauri/src/model.rs` and `src-tauri/src/commands.rs` on the other, with
+  `src/core/memory.ts` as the stand-in. Change all of them together.
+- **One kind of note.** Tasks, tags, links and attachments are read from a note's Markdown
+  (`src/core/markdown.ts` holds the syntax, once); nothing about them is stored apart.
+- **Records are written one by one**, never a whole vault, and a save names the revision it
+  was made from (`Note.rev`). Do not add a path that writes without going through the store.
+- **Colors, type, radii and motion live only in `src/ui/tokens.css` and `src/ui/motion.ts`.**
+  No component writes a hex value or a duration.
+- **The window is WebKit on macOS and Linux and WebView2 on Windows.** Check UI changes in
+  both engines (`scripts/look.mjs <url> <png> webkit|chromium`); several defects of the
+  redesign showed only in WebKit.
+- **Never discard the person's work without saying so:** a failed save stays on screen until
+  it is resolved, and what is deleted goes to the trash first.
+- **Anything a note can carry is hostile until shown otherwise** (it may be imported, or come
+  in a shared file): it is drawn as text, a drawn diagram is disarmed, an export fetches
+  nothing remote. A new way of drawing a note's content gets a test with hostile input.
+
+## Releasing
+
+- Run the "App" workflow by hand on `main` first, and tag only a commit that passed on the
+  three systems. A release that came out wrong is marked as superseded, never deleted, and its
+  tag is never moved.
+- Updates are signed. The private key is not in the repo: it is a GitHub secret
+  (`TAURI_SIGNING_PRIVATE_KEY`, with its password); losing it means installed apps can never
+  update again.
 
 ## Commits
 
