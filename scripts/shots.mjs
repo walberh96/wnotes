@@ -20,6 +20,8 @@ const config = { app: { windows }, build: { beforeDevCommand: "pnpm exec vite --
 const app = spawn("pnpm", ["exec", "tauri", "dev", "--no-watch", "--config", JSON.stringify(config)], {
   stdio: "ignore",
   detached: true,
+  // a debug build takes paths under this folder without the person picking them
+  env: { ...process.env, WNOTES_DEV_GRANT: out },
 });
 const stop = () => {
   try {

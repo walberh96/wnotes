@@ -19,6 +19,9 @@ const config = { app: { windows }, build: { beforeDevCommand: "pnpm exec vite --
 const app = spawn("pnpm", ["exec", "tauri", "dev", "--no-watch", "--config", JSON.stringify(config)], {
   stdio: ["ignore", "inherit", "inherit"],
   detached: true,
+  // the core takes a path from the page only when the person picked it; a debug build also
+  // takes what is under this folder
+  env: { ...process.env, WNOTES_DEV_GRANT: out },
 });
 const stop = () => {
   try {

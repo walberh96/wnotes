@@ -94,10 +94,14 @@ async function main() {
     expect(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){5}$/.test(recoveryKey), `recovery key looks wrong: ${recoveryKey.length} chars`);
     return "with a recovery key";
   });
-  await step("write folders and notes", async () => {
+  await step("write folders and notes, and each note gets its revision", async () => {
     await core.putFolders([folder]);
-    await core.putNotes([plan, runbook]);
+    const saved = await core.putNotes([plan, runbook]);
+    expect(!!saved.revs[plan.id] && !!saved.revs[runbook.id], `revisions: ${JSON.stringify(saved.revs)}`);
+    plan.rev = saved.revs[plan.id];
   });
+  await step("a folder the person did not pick is refused", () =>
+    fails("invalid", () => core.writeExport("/private/tmp/wnotes-never-picked", [{ path: "x.md", text: "x" }])));
   await step("an attachment is stored and loads through its URL", async () => {
     const meta = await core.addAttachment("pixel.png", "image/png", PIXEL);
     attachment = meta.id;
