@@ -1,0 +1,19 @@
+.cm-host {
+  min-height: 200px;
+}
+
+.cm-editor {
+  background: transparent;
+}
+
+.cm-quote-line {
+  border-left: 2px solid var(--ac);
+  padding-left: 13px !important;
+  margin-left: 1px;
+}
+
+/* Hidden marks leave a zero-width gap; this avoids a horizontal jump as the
+   cursor enters and leaves the line. */
+.cm-editor .cm-line {
+  transition: none;
+}

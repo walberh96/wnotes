@@ -1,0 +1,448 @@
+.workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: var(--col-folders) var(--col-notes) 1fr;
+  min-height: 0;
+}
+
+/* ── Column 1 · folders ───────────────────────────────────────────────── */
+.col-folders {
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  padding: 12px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.col-label {
+  display: flex;
+  align-items: center;
+  font-size: 9.5px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--tx-4);
+  padding: 0 6px 0 9px;
+  margin-bottom: 8px;
+}
+.col-label span {
+  flex: 1;
+}
+.col-label button {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-sm);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--tx-4);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.col-label button:hover {
+  background: var(--bg-hover);
+  color: var(--tx-2);
+}
+
+.folder-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--r-md);
+  font-size: 12.5px;
+  color: var(--tx-3);
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.folder-row:hover {
+  background: var(--bg-hover);
+  color: var(--tx-2);
+}
+.folder-row.active {
+  background: var(--ac-bg);
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--ac-line);
+}
+.folder-row.drop-target {
+  background: var(--ac-bg);
+  box-shadow: inset 0 0 0 1px var(--ac);
+  color: var(--tx);
+}
+
+.folder-row .chev {
+  width: 9px;
+  flex: none;
+  font-size: 7px;
+  color: var(--tx-4);
+  transition: transform var(--t-fast);
+}
+.folder-row .chev.open {
+  transform: rotate(90deg);
+}
+.folder-row .glyph {
+  flex: none;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.folder-row .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-row .count {
+  font-size: 10.5px;
+  color: var(--tx-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--tx);
+}
+
+.folder-lock {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* ── Column 2 · note list ─────────────────────────────────────────────── */
+.col-notes {
+  background: var(--bg-panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.notes-head {
+  padding: 12px 12px 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+.search {
+  flex: 1;
+  background: var(--bg-input);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--t-med);
+}
+.search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--ac-line);
+}
+.search input {
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+.search input::placeholder {
+  color: var(--tx-4);
+}
+
+.new-btn {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--r-md);
+  background: var(--ac);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  line-height: 1;
+  box-shadow: 0 3px 12px -2px var(--ac-glow);
+  transition: filter var(--t-fast), transform var(--t-fast);
+}
+.new-btn:hover {
+  filter: brightness(1.1);
+}
+.new-btn:active {
+  transform: scale(0.94);
+}
+
+.menu {
+  position: absolute;
+  z-index: 40;
+  min-width: 168px;
+  background: var(--bg-raised);
+  border-radius: var(--r-lg);
+  box-shadow:
+    0 18px 44px -12px rgba(0, 0, 0, 0.85),
+    inset 0 0 0 1px var(--line-2);
+  padding: 5px;
+  animation: menu-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  font-size: 12.5px;
+  color: var(--tx-2);
+  text-align: left;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.menu button:hover {
+  background: var(--bg-hover);
+  color: var(--tx);
+}
+.menu button.danger:hover {
+  background: var(--err-bg);
+  color: #ff8fa3;
+}
+.menu .sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 6px;
+}
+
+.notes-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 10px;
+}
+
+.note-row {
+  padding: 9px 11px;
+  border-radius: var(--r-lg);
+  margin-bottom: 3px;
+  transition: background var(--t-fast);
+}
+.note-row:hover {
+  background: var(--bg-hover);
+}
+.note-row.active {
+  background: linear-gradient(180deg, #1d1a2e, #15151e);
+  box-shadow: inset 0 0 0 1px var(--ac-line);
+}
+.note-row.dragging {
+  opacity: 0.4;
+}
+.note-row .top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.note-row .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ac-light);
+}
+.note-row .dot.todo {
+  background: var(--ok);
+}
+.note-row .title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-row.active .title {
+  color: #fff;
+}
+.note-row .when {
+  font-size: 10px;
+  color: var(--tx-4);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.note-row .snippet {
+  font-size: 11px;
+  color: var(--tx-4);
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress {
+  height: 2px;
+  background: var(--line-2);
+  border-radius: 2px;
+  margin-top: 7px;
+  overflow: hidden;
+}
+.progress i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ok);
+  transition: width var(--t-med);
+}
+
+/* ── Column 3 · editor ────────────────────────────────────────────────── */
+.col-editor {
+  background: var(--bg-editor);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.doc {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 36px 20px;
+  min-height: 0;
+  animation: doc-in 120ms ease both;
+}
+@keyframes doc-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.doc-title {
+  display: block;
+  width: 100%;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  color: #fff;
+  margin: 10px 0 5px;
+  padding: 0;
+}
+.doc-title::placeholder {
+  color: var(--tx-4);
+}
+
+.doc-meta {
+  font-size: 10.5px;
+  color: var(--tx-4);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 20px;
+}
+
+.doc-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 36px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--tx-4);
+}
+.doc-foot .right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.save-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--tx-4);
+  transition: background var(--t-med), box-shadow var(--t-med);
+}
+.save-dot.saved {
+  background: var(--ok);
+  box-shadow: 0 0 8px var(--ok);
+}
+.save-dot.saving {
+  background: var(--ac-light);
+  box-shadow: 0 0 8px var(--ac);
+}
+.save-dot.error {
+  background: var(--err);
+  box-shadow: 0 0 8px var(--err);
+}
+
+/* ── Save-failure banner ──────────────────────────────────────────────── */
+.error-banner {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 18px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--err-bg);
+  box-shadow:
+    inset 0 0 0 1px #4a1e2a,
+    0 16px 40px -14px rgba(0, 0, 0, 0.9);
+  font-size: 12px;
+  color: #ffb3c0;
+  animation: card-in 200ms ease both;
+}
+.error-banner strong {
+  color: #ff8fa3;
+  font-weight: 650;
+}
+.error-banner button {
+  margin-left: auto;
+  flex: none;
+  padding: 5px 12px;
+  border-radius: var(--r-md);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.error-banner button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* ── Unrecoverable UI failure panel ───────────────────────────────────── */
+.crash {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  text-align: center;
+}
+.crash h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.crash p {
+  font-size: 12.5px;
+  color: var(--tx-3);
+  max-width: 420px;
+  line-height: 1.7;
+  margin: 0 0 18px;
+}
+.crash pre {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--tx-4);
+  background: var(--bg-input);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  max-width: 460px;
+  overflow-x: auto;
+  text-align: left;
+}

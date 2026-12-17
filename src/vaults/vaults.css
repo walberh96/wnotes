@@ -1,0 +1,196 @@
+.vault-home {
+  position: relative;
+  width: 340px;
+  text-align: center;
+  animation: card-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 18px 0 4px;
+  max-height: 52vh;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.vault-row {
+  background: var(--bg-raised);
+  border-radius: var(--r-lg);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  padding: 4px;
+  transition: box-shadow var(--t-fast);
+}
+.vault-row.open {
+  box-shadow: inset 0 0 0 1px var(--ac-line);
+}
+.vault-row.damaged .vault-name {
+  color: var(--err);
+}
+
+.vault-row-main {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vault-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--r-md);
+  text-align: left;
+  color: var(--tx);
+  transition: background var(--t-fast);
+}
+.vault-open:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.vault-glyph {
+  width: 18px;
+  text-align: center;
+  color: var(--ac-light);
+}
+.vault-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.vault-more {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--tx-4);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.vault-more:hover {
+  background: var(--bg-hover);
+  color: var(--tx-2);
+}
+
+.vault-menu {
+  display: flex;
+  gap: 4px;
+  padding: 4px 6px 6px;
+}
+.vault-menu button {
+  padding: 5px 10px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  color: var(--tx-2);
+  background: var(--bg-input);
+}
+.vault-menu button:hover {
+  background: var(--bg-hover);
+}
+.vault-menu .danger {
+  color: var(--err);
+}
+
+.vault-rename {
+  flex: 1;
+  padding: 3px;
+}
+.vault-rename input {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--r-md);
+  background: var(--bg-input);
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--ac-line);
+}
+
+.vault-unlock,
+.vault-confirm {
+  padding: 6px 6px 4px;
+}
+.vault-confirm p {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--tx-2);
+}
+.vault-danger {
+  width: 100%;
+  padding: 9px;
+  border-radius: var(--r-lg);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx);
+  background: var(--err);
+}
+.vault-danger:disabled {
+  background: var(--bg-input);
+  color: var(--tx-4);
+}
+
+/* ── Dialogs ─────────────────────────────────────────────────────────── */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: var(--scrim);
+  backdrop-filter: blur(7px);
+  display: grid;
+  place-items: center;
+}
+.modal {
+  width: 340px;
+  padding: 22px;
+  border-radius: var(--r-xl);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--ac-line);
+  text-align: center;
+}
+.modal-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--tx);
+  margin-bottom: 16px;
+}
+.modal-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 2px 12px;
+  font-size: 12px;
+  color: var(--tx-2);
+  cursor: pointer;
+}
+.modal-check input {
+  accent-color: var(--ac);
+}
+.modal-note {
+  margin: 4px 0 14px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--tx-3);
+  text-align: left;
+}
+.modal-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.modal-tabs button {
+  flex: 1;
+  padding: 6px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  color: var(--tx-3);
+}
+.modal-tabs button.on {
+  background: var(--ac-bg);
+  color: var(--ac-light);
+}
+
+.vault-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
