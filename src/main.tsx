@@ -4,12 +4,15 @@ import "@fontsource-variable/jetbrains-mono";
 import "./ui/tokens.css";
 import "./ui/base.css";
 
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { backend } from "./core/backend";
 import { useStore } from "./core/store";
 import { Capture } from "./shell/capture/Capture";
+import { isCaptureWindow } from "./shell/capture/where";
 import { captured } from "./shell/capture/captured";
+import { guardDrops } from "./shell/dropGuard";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { Shell } from "./shell/Shell";
 
@@ -26,7 +29,10 @@ if (import.meta.env.DEV) {
   });
 }
 
-// the quick-capture window loads this same page with #capture: it gets its one field, never the app
-const capture = location.hash === "#capture";
+// the quick-capture window loads this same page: only that window gets the capture field
+const native = "__TAURI_INTERNALS__" in window;
+const capture = isCaptureWindow(native, native ? getCurrentWindow().label : null, location.hash);
+
+guardDrops();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><ErrorBoundary>{capture ? <Capture /> : <Shell />}</ErrorBoundary></React.StrictMode>);
