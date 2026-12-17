@@ -107,6 +107,14 @@ async function diagram(view: EditorView, source: string): Promise<{ svg?: string
   return result;
 }
 
+/** Takes away what could act in a drawn diagram: where links lead, and form controls. */
+export function disarm(root: Element): void {
+  for (const link of root.querySelectorAll("a")) {
+    for (const name of ["href", "xlink:href", "target", "ping"]) link.removeAttribute(name);
+  }
+  root.querySelectorAll("form, input, button, select, textarea, iframe, object, embed, meta, base").forEach((el) => el.remove());
+}
+
 class DiagramWidget extends WidgetType {
   constructor(readonly source: string) {
     super();
@@ -118,9 +126,12 @@ class DiagramWidget extends WidgetType {
     const dom = el("div", "wn-diagram");
     const show = ({ svg, error }: { svg?: string; error?: string }) => {
       dom.classList.toggle("wn-error", !svg);
-      // the SVG is mermaid's own, made under its strict security level
-      if (svg) dom.innerHTML = svg;
-      else dom.textContent = error ?? "";
+      // the SVG is mermaid's own, made under its strict security level, which still lets a
+      // label carry a link or a form: a diagram is a picture here, nothing in it acts
+      if (svg) {
+        dom.innerHTML = svg;
+        disarm(dom);
+      } else dom.textContent = error ?? "";
       view.requestMeasure();
     };
     const kept = diagrams.get(this.source);
