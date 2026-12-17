@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SearchIndex, type Hit } from "./search";
 import { inScope, sortNotes, tagCounts } from "./select";
+import { backend } from "./backend";
 import { useStore } from "./store";
 import type { Folder, Note } from "./types";
 
@@ -97,4 +98,29 @@ export function useAutoLock(): number | null {
   }, [isProtected, minutes, onSleep]);
 
   return left;
+}
+
+/**
+ * The privacy screen: while the setting is on, the window is kept out of screen captures, and
+ * this returns true when the window is not in front, for the notes to be blurred.
+ */
+export function usePrivacyScreen(): boolean {
+  const on = useStore((s) => s.app.privacyScreen);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    void backend().then((b) => b.setContentProtected(on)).catch(() => {});
+    if (!on) {
+      setAway(false);
+      return;
+    }
+    const leave = () => setAway(true);
+    const back = () => setAway(false);
+    window.addEventListener("blur", leave);
+    window.addEventListener("focus", back);
+    return () => {
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("focus", back);
+    };
+  }, [on]);
+  return on && away;
 }

@@ -102,6 +102,8 @@ interface State {
   openDaily(day?: string): Id;
   /** A quick capture: a note in the inbox. Kept until a vault is open. */
   capture(text: string): void;
+  /** Adds records that come from outside (an import, a shared file) as they are. */
+  addRecords(records: { folders?: Folder[]; notes: Note[] }): void;
   /** Opens the note with that title, making it when there is none. */
   openByTitle(title: string, where?: Where): Id;
   /** Puts an older version's title and body back; the current text becomes history. */
@@ -544,6 +546,14 @@ export const useStore = create<State>((set, get) => {
           deleted: null,
         },
       ]);
+    },
+
+    addRecords: ({ folders = [], notes }) => {
+      if (folders.length) {
+        set((s) => ({ folders: { ...s.folders, ...byId(folders) } }));
+        mark("folders", folders.map((f) => f.id));
+      }
+      putNotes(notes);
     },
 
     openByTitle: (title, where = "here") => {
