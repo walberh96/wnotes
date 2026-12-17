@@ -1,0 +1,436 @@
+/* The note's sheet: a card grown to the size of a page. */
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+}
+.sheet {
+  /* its width: the design's, wider on a wide window, never wider than the window allows */
+  --w: min(max(var(--sheet-w), 62%), 1120px, calc(100% - 48px));
+  position: absolute;
+  z-index: 30;
+  top: var(--s-3);
+  bottom: var(--s-3);
+  left: calc((100% - var(--w)) / 2);
+  width: var(--w);
+  transform-origin: 0 0;
+}
+.sheet[data-split="true"] {
+  --w: min(1560px, calc(100% - 48px));
+}
+.sheet.focus {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+}
+.sheet[data-closing] {
+  pointer-events: none;
+}
+.sheet-shadow {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-xl);
+  box-shadow:
+    var(--shadow-float),
+    0 0 80px color-mix(in srgb, var(--hue) 7%, transparent);
+}
+.sheet-clip {
+  position: absolute;
+  inset: 0;
+  background: var(--card);
+  clip-path: inset(0 round var(--r-xl));
+}
+.sheet.focus .sheet-clip {
+  clip-path: inset(0 round 0px);
+}
+.sheet.focus .sheet-shadow {
+  border-radius: 0;
+}
+.sheet-clip::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--hue);
+  z-index: 2;
+  transition: opacity var(--t-fade) var(--ease);
+}
+.sheet.focus .sheet-clip::before {
+  opacity: 0;
+}
+.sheet-in {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  display: flex;
+  flex-direction: column;
+}
+.grow {
+  flex: 1;
+}
+
+/* ── the bar ───────────────────────────────────────────────────────────────── */
+.sheet-head {
+  height: 56px;
+  margin-top: 3px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 0 12px;
+  min-width: 0;
+}
+.sheet-head .ring {
+  margin: 0 var(--s-2);
+  font-size: 12.5px;
+  --ring: 24px;
+}
+.sheet-head .pin.on {
+  color: var(--hue);
+  background: none;
+}
+.sheet-head .pin.on:hover {
+  background: var(--raised);
+}
+.sheet.focus .sheet-head,
+.sheet.focus .sheet-foot,
+.sheet.focus .strip {
+  display: none;
+}
+.nbchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  max-width: 220px;
+  margin-left: 4px;
+  padding: 0 10px 0 9px;
+  border-radius: var(--r-full);
+  background: var(--hue-soft);
+  font: 600 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx);
+  flex: 0 1 auto;
+  min-width: 0;
+  transition: background var(--t-fade) var(--ease);
+}
+.nbchip .clip {
+  line-height: 1.4;
+}
+.nbchip:hover:not(:disabled) {
+  background: var(--hue-line);
+}
+.crumb {
+  font: 400 12.5px / 1.4 var(--f-ui);
+  color: var(--tx-3);
+  margin-left: 4px;
+  flex: 0 10 auto;
+}
+.tabs {
+  display: flex;
+  gap: var(--s-1);
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-left: 6px;
+  /* room for the focus ring */
+  padding: 3px;
+  overflow: hidden;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  min-width: 56px;
+  max-width: 190px;
+  flex: 0 1 auto;
+  padding: 0 4px 0 10px;
+  border-radius: 9px;
+  color: var(--tx-2);
+  font: 500 12.5px / 1.3 var(--f-ui);
+  cursor: pointer;
+  transition:
+    background var(--t-fade) var(--ease),
+    color var(--t-fade) var(--ease);
+}
+.tab .dot {
+  width: 7px;
+  height: 7px;
+}
+.tab:hover {
+  background: var(--raised);
+  color: var(--tx);
+}
+.tab.on {
+  background: var(--raised);
+  color: var(--tx);
+  box-shadow: inset 0 -2px 0 var(--hue);
+}
+.tab-x {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-sm);
+  display: grid;
+  place-items: center;
+  color: var(--tx-3);
+  flex: none;
+  --icon: 13px;
+}
+.tab-x:hover {
+  background: var(--line);
+  color: var(--tx);
+}
+
+/* ── the note ──────────────────────────────────────────────────────────────── */
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.panes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.pane-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+.pane-wrap + .pane-wrap {
+  box-shadow: inset 1px 0 0 var(--line);
+}
+.pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pane-close {
+  position: absolute;
+  right: 10px;
+  top: 6px;
+  z-index: 1;
+}
+/* on the editor's own text column: the same face and size give the same width in ch */
+.pane-head {
+  flex: none;
+  align-self: center;
+  width: 100%;
+  max-width: calc(var(--editor-width) + 88px);
+  padding: var(--s-2) 44px 0;
+  font-family: var(--editor-font);
+  font-size: var(--editor-size);
+}
+.sheet.focus .pane-head {
+  padding-top: 60px;
+}
+.note-title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  resize: none;
+  overflow: hidden;
+  font: 700 var(--fs-3xl) / 1.15 var(--f-display);
+  letter-spacing: -0.018em;
+  color: var(--tx);
+  caret-color: var(--vault);
+}
+.note-title::placeholder {
+  color: var(--tx-3);
+}
+.note-title:focus-visible {
+  outline: none;
+}
+.meta {
+  margin-top: 9px;
+  font: 400 var(--fs-md) / 1.4 var(--f-ui);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+}
+.meta i {
+  font-style: normal;
+  margin: 0 0.45em;
+}
+.pane-editor {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  margin-top: var(--s-2);
+}
+
+/* ── the strip ─────────────────────────────────────────────────────────────── */
+.strip {
+  flex: none;
+  overflow: hidden;
+  box-shadow: inset 1px 0 0 var(--line);
+}
+.strip-in {
+  height: 100%;
+  overflow: hidden auto;
+  padding: 2px 18px var(--s-5) 20px;
+}
+.strip h4 {
+  margin: 18px 0 9px;
+}
+.strip-none {
+  font: 400 12.5px / 1.4 var(--f-ui);
+  color: var(--tx-3);
+}
+.strip-outline {
+  display: grid;
+}
+.strip-outline button {
+  display: block;
+  width: 100%;
+  padding: 4px 6px 4px 10px;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  box-shadow: inset 2px 0 0 var(--line);
+  font: 400 12.5px / 1.35 var(--f-ui);
+  color: var(--tx-2);
+  text-align: left;
+  transition:
+    color var(--t-fade) var(--ease),
+    box-shadow var(--t-fade) var(--ease),
+    background var(--t-fade) var(--ease);
+}
+.strip-outline button:hover {
+  color: var(--tx);
+  background: var(--raised);
+  box-shadow: inset 2px 0 0 var(--hue);
+}
+.backlink {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--r-md);
+  background: var(--raised);
+  font: 500 12.5px / 1.3 var(--f-ui);
+  color: var(--tx);
+  text-align: left;
+  transition:
+    background var(--t-fade) var(--ease),
+    transform var(--t-press) var(--ease);
+}
+.backlink:hover {
+  background: var(--line);
+}
+.backlink:active {
+  transform: scale(0.98);
+}
+.backlink-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.backlink small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font: 400 11.5px / 1.2 var(--f-ui);
+  color: var(--tx-3);
+  min-width: 0;
+}
+.backlink .dot {
+  width: 6px;
+  height: 6px;
+}
+.strip-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.strip-tags .tag {
+  font-size: 11.5px;
+  padding: 5px 8px;
+}
+.strip-details {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font: 400 12.5px / 1.4 var(--f-ui);
+}
+.strip-details dt {
+  font-size: 11.5px;
+  color: var(--tx-3);
+  margin-top: 6px;
+}
+.strip-details dt:first-child {
+  margin-top: 0;
+}
+.strip-details dd {
+  margin: 0;
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
+}
+
+/* ── the last line ─────────────────────────────────────────────────────────── */
+.sheet-foot {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 var(--s-4);
+  box-shadow: inset 0 1px 0 var(--line);
+  font: 400 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  --icon: 13px;
+}
+.save-error {
+  color: var(--bad);
+}
+.sheet-exit {
+  position: absolute;
+  right: 18px;
+  top: var(--s-4);
+  height: 30px;
+  padding: 0 9px 0 10px;
+  border-radius: 9px;
+  background: var(--raised);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font: 500 var(--fs-sm) / 1 var(--f-ui);
+  color: var(--tx-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fade) var(--ease);
+  --icon: 15px;
+}
+.sheet.focus .sheet-exit {
+  opacity: 0.55;
+  pointer-events: auto;
+}
+.sheet.focus .sheet-exit:hover,
+.sheet.focus .sheet-exit:focus-visible {
+  opacity: 1;
+  color: var(--tx);
+}
+
+/* a card's face over the sheet while one becomes the other */
+.workspace > .ghost {
+  position: absolute;
+  z-index: 31;
+  pointer-events: none;
+}
+.workspace > .ghost > * {
+  height: 100%;
+}
