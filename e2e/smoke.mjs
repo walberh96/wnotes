@@ -9,8 +9,16 @@ const BASE = `http://localhost:${PORT}/`;
 const PASSWORD = "open sesame"; // the stand-in's sample vaults
 
 execFileSync("pnpm", ["exec", "vite", "build"], { stdio: "inherit" });
-const server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], { stdio: "ignore" });
-const stop = () => server.kill("SIGTERM");
+// its own process group: stopping pnpm alone would leave the server it started running
+const server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], {
+  stdio: "ignore",
+  detached: true,
+});
+const stop = () => {
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {}
+};
 process.on("exit", stop);
 
 async function ready() {
