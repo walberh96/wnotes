@@ -35,6 +35,7 @@ export function VaultItem({ vault, picked, shift, side, onPick }: Props) {
       data-vault={vault.id}
       data-hue={vault.color}
       data-status={vault.status}
+      data-open={vault.protected ? undefined : ""}
       style={picked ? ({ "--dx": `${shift.dx}px`, "--dy": `${shift.dy}px` } as CSSProperties) : side ? ({ "--dx": `${shift.dx + side * ASIDE}px` } as CSSProperties) : undefined}
       onContextMenu={(e) => {
         e.preventDefault();

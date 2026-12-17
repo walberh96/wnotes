@@ -10,7 +10,7 @@ import { IconPicker } from "../../ui/IconPicker";
 import { TextField } from "../../ui/TextField";
 import { Toggle } from "../../ui/Toggle";
 import { ui } from "../ui";
-import { floodFromCenter } from "./open";
+import { floodFromCenter, sayNoPassword } from "./open";
 import { passwordProblem } from "./rules";
 import "./vaults.css";
 
@@ -44,6 +44,7 @@ export function NewVaultDialog({ open, onClose }: { open: boolean; onClose(): vo
     floodFromCenter({ color, icon });
     try {
       await useStore.getState().createVault({ name: name.trim(), password: protect ? password : null, color, icon, dir });
+      if (!protect) sayNoPassword();
       onClose();
     } catch (e) {
       ui({ flood: null });

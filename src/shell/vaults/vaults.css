@@ -61,6 +61,10 @@
     transform var(--t-spring) var(--spring),
     opacity var(--t-fade) var(--ease);
 }
+.pv-float,
+.pv-name {
+  transition: opacity var(--t-fade) var(--ease);
+}
 .pv-open {
   width: 184px;
   padding: 10px 8px 12px;
@@ -182,16 +186,25 @@
   pointer-events: none;
 }
 .picker.picked .pv:not(.sel) {
-  opacity: 0.2;
   pointer-events: none;
   --sc: 0.8;
+}
+.picker.picked .pv:not(.sel) .pv-float,
+.picker.picked .pv:not(.sel) .pv-name,
+.picker.picked .pv:not(.sel) .pv-more,
+.picker.picked .pv:not(.sel):not([data-open]) small {
+  opacity: 0.2;
+}
+/* "No password" stays readable whatever the picker is doing: it is what the vault is */
+.pv[data-open] small {
+  color: var(--tx-2);
 }
 .pv.sel {
   --sc: 1.08;
   z-index: 1;
   transform: translate(var(--dx, 0px), calc(var(--dy, 0px) - 34px)) scale(var(--sc, 1));
 }
-.pv.sel small,
+.pv.sel:not([data-open]) small,
 .pv.sel .pv-more {
   opacity: 0;
   pointer-events: none;
@@ -409,6 +422,25 @@
 }
 .pk-error > svg {
   color: var(--bad);
+}
+/* the core closed the vault by itself: said calmly, until it is read */
+.pk-closed {
+  background: color-mix(in srgb, var(--warn) 12%, var(--card));
+  z-index: 2;
+}
+.pk-closed > svg {
+  color: var(--warn);
+}
+.pk-closed b {
+  font-weight: 600;
+}
+/* its answer reads as a button on the warm ground */
+.pk-closed .btn {
+  color: var(--tx);
+  box-shadow: inset 0 0 0 1px var(--tx-3);
+}
+.pk-closed + .pk-error {
+  top: 76px;
 }
 .pk-empty {
   max-width: 460px;

@@ -8,6 +8,7 @@ import { Button } from "../../ui/Button";
 import { spring, stagger } from "../../ui/motion";
 import { toast } from "../../ui/toastState";
 import { openDialog, ui, useUi } from "../ui";
+import { sayNoPassword } from "./open";
 import { Unlock } from "./Unlock";
 import { VaultItem } from "./VaultItem";
 import { VaultTrouble } from "./VaultTrouble";
@@ -17,8 +18,11 @@ async function addFromFolder() {
   try {
     const dir = await (await backend()).pickFolder("Choose a vault's folder");
     if (!dir) return;
+    const before = new Set(useStore.getState().vaults.map((v) => v.id));
     await useStore.getState().addVault(dir);
-    toast("The vault was added to the list", { tone: "ok" });
+    const added = useStore.getState().vaults.find((v) => !before.has(v.id));
+    toast(added ? `“${added.name}” was added to the list` : "The vault was added to the list", { tone: "ok" });
+    if (added && !added.protected && added.status === "ok") sayNoPassword();
   } catch (e) {
     toast(errorText(e), { tone: "bad" });
   }
@@ -30,6 +34,7 @@ export function Picker({ leaving }: { leaving: boolean }) {
   const status = useStore((s) => s.status);
   const vaults = useStore((s) => s.vaults);
   const bootError = useStore((s) => s.bootError);
+  const closedReason = useStore((s) => s.closedReason);
   const pickedId = useUi((s) => s.picked);
   const dialog = useUi((s) => s.dialog);
   const picked = vaults.find((v) => v.id === pickedId) ?? null;
@@ -39,7 +44,7 @@ export function Picker({ leaving }: { leaving: boolean }) {
 
   // the picked orb goes to the middle of the first row, whatever row and place it was in
   useLayoutEffect(() => {
-    const el = row.current?.querySelector<HTMLElement>(`[data-slot="${pickedId}"]`);
+    const el = pickedId ? row.current?.querySelector<HTMLElement>(`[data-slot="${CSS.escape(pickedId)}"]`) : null;
     if (!el || !row.current) return;
     setShift({ dx: row.current.clientWidth / 2 - (el.offsetLeft + el.offsetWidth / 2), dy: -el.offsetTop });
   }, [pickedId, vaults.length]);
@@ -68,6 +73,17 @@ export function Picker({ leaving }: { leaving: boolean }) {
         <Button className="pk-back" variant="quiet" size="sm" icon={ArrowLeft} onClick={() => ui({ picked: null })}>
           All vaults
         </Button>
+      )}
+      {closedReason && (
+        <div className="pk-error pk-closed" role="alert">
+          <Lock />
+          <span className="selectable">
+            <b>The vault was closed.</b> {closedReason}
+          </span>
+          <Button size="sm" onClick={() => useStore.getState().dismissClosed()}>
+            OK
+          </Button>
+        </div>
       )}
       {bootError && (
         <div className="pk-error" role="alert">

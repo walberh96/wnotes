@@ -437,3 +437,17 @@
   color: var(--tx-3);
   overflow-wrap: anywhere;
 }
+
+/* what the core found on disk: each finding its own paragraph, as the core wrote it */
+.warnings {
+  display: grid;
+  gap: var(--s-2);
+}
+.warnings p {
+  padding: 10px var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--win);
+  box-shadow: inset 3px 0 0 var(--warn), inset 0 0 0 1px var(--line);
+  color: var(--tx);
+  overflow-wrap: anywhere;
+}
