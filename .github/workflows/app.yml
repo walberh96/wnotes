@@ -82,14 +82,10 @@ jobs:
             pnpm build:app
           fi
 
-      # With the key the update and its signature come too: a run on main shows them before
-      # a tag needs them.
       - uses: actions/upload-artifact@v7
         with:
           name: wnotes-${{ matrix.os }}
-          path: |
-            ${{ matrix.installer }}
-            ${{ matrix.update }}
+          path: ${{ matrix.installer }}
           if-no-files-found: error
 
       # On Windows and Linux the installer is the update; macOS updates from the .app.tar.gz.
